@@ -91,6 +91,68 @@ and 3 and fed to rtl_433: 2 of 2 bursts decoded at every gain.
 
 Captures stay outside git (`captures/`, ignored).
 
+## M7: live acceptance and C/Rust A/B (2026-12-11)
+
+Field condition: the window shutters near the antenna were closed during
+the evening. The exact closing time is unknown, so runs after about 19:10
+UTC may see more attenuation on both bands than the C acceptance did.
+Absolute numbers from different sessions are therefore not compared; the
+gate is the same-session comparison.
+
+### C build, shutters open (17:51 to 19:10 UTC)
+
+20 min `rtl433_only` baseline, then 60 min `auto` with the Emax-W6 tracked:
+
+| | Value |
+| --- | --- |
+| Baseline slots decoded | 39 / 39 |
+| Auto slots decoded | 119 / 119 (hit rate 0.999) |
+| Period, phase sigma | 29.9992 s, 18 ms |
+| Retunes / errors / slips / drops / restarts | 235 / 0 / 0 / 0 / 0 |
+| 1090 MHz buffer share | 0.959 over the hour; `adsb_5m` 0.977 locked, 0.758 lowest (VERIFY) |
+| Feeder `aircraft.json` lag | 1.0 s max, 0.04 s mean |
+| Feeder message rate | about 306 msg/min, up to 12 aircraft |
+
+### Rust build, shutters closed (22:28 to 23:02 UTC)
+
+Same add-on options, swapped by image tag:
+
+| | Value |
+| --- | --- |
+| Slots | 65 hits, 1 miss (98.4 %); locked 67 of 69 snapshots, VERIFY 2 |
+| Period, phase sigma | 29.9991 s, 18.0 ms |
+| Retune errors / slips / drops / restarts / rtl_tcp refusals | 0 / 0 / 0 / 0 / 0 |
+| `adsb_5m` | 0.944 mean, 0.759 lowest (VERIFY) |
+| Feeder `aircraft.json` lag | 0.8 s max |
+
+The single miss is consistent with the closed shutters.
+
+### ADS-B rate at night (22:07 to 22:24 UTC, shutters closed)
+
+C and Rust alternated in 3 min windows, twice each. readsb's accepted
+messages per minute:
+
+| Build | Minutes |
+| --- | --- |
+| C | 5, 96, 97, 228, 485, 14 |
+| Rust | 15, 7, 2, 1, 5, 39 |
+
+The noise floor (-28.6 dBFS) and the preamble rate (2.1 M/min) were the same
+for both. Nearly all of C's messages fell in two windows that caught nearby
+aircraft. Three further checks:
+
+- 30 s of 1090 MHz IQ recorded with each image, with the add-on stopped,
+  and decoded by readsb directly: 1 usable message each, noise -29.7 dBFS.
+  There was no traffic, and the tuner setup is the same.
+- Simulated weak Mode S, `adsb_only`, noise 3 to 16: the same accepted
+  counts within 2 % (noise 8: C 497 + 287 repaired, Rust 496 + 291).
+- Simulated weak Mode S while hopping (`auto`, noise 8): C decoded 2025 of
+  2034 frames sent on 1090 (99.6 %), Rust 2013 of 2016 (99.9 %).
+
+The night difference is traffic, not the Rust router. A daytime
+interleave (4 min windows, 6 rounds, from 08:00 UTC on 2026-12-12) is
+scheduled to confirm it on live hardware; its results will be added here.
+
 ## Deviations from the plan
 
 | Plan | Now | Why |
