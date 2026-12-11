@@ -1,0 +1,64 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    ":semanticCommits"
+  ],
+  "labels": ["dependencies"],
+  "schedule": ["before 6am on monday"],
+  "timezone": "Europe/Paris",
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["before 6am on monday"]
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Upstream decoders and driver pinned by git tag in the Dockerfile",
+      "managerFilePatterns": ["/^docker/Dockerfile$/"],
+      "matchStrings": [
+        "ARG READSB_REF=(?<currentValue>\\S+)"
+      ],
+      "depNameTemplate": "wiedehopf/readsb",
+      "datasourceTemplate": "github-tags"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^docker/Dockerfile$/"],
+      "matchStrings": [
+        "ARG RTL433_REF=(?<currentValue>\\S+)"
+      ],
+      "depNameTemplate": "merbanan/rtl_433",
+      "datasourceTemplate": "github-tags",
+      "versioningTemplate": "loose"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^docker/Dockerfile$/"],
+      "matchStrings": [
+        "ARG RTLSDR_REF=(?<currentValue>\\S+)"
+      ],
+      "depNameTemplate": "rtlsdrblog/rtl-sdr-blog",
+      "datasourceTemplate": "github-tags"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Group non-major Rust crate updates into one weekly PR",
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "rust crates (non-major)"
+    },
+    {
+      "description": "Group GitHub Actions updates",
+      "matchManagers": ["github-actions"],
+      "groupName": "github actions"
+    },
+    {
+      "description": "Radio decoders change on-air behaviour: one PR each, labelled for a live test",
+      "matchDepNames": ["wiedehopf/readsb", "merbanan/rtl_433", "rtlsdrblog/rtl-sdr-blog"],
+      "addLabels": ["needs-live-test"]
+    }
+  ]
+}
