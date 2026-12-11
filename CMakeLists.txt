@@ -39,7 +39,8 @@ target_compile_options(cjson PRIVATE -w)
 # Pure logic and DSP: no hardware, no child processes. Unit tested.
 add_library(sdrh_core STATIC
   src/log.c src/config.c src/config_fields.c src/ring.c src/fir.c src/filler.c
-  src/router.c src/clockslave.c src/sink.c src/rtltcp.c)
+  src/router.c src/clockslave.c src/sink.c src/rtltcp.c src/events.c src/child.c
+  src/simgen.c)
 target_include_directories(sdrh_core PUBLIC src)
 target_link_libraries(sdrh_core PUBLIC cjson m Threads::Threads)
 
@@ -72,7 +73,7 @@ endif()
 install(TARGETS sdr-hopper RUNTIME DESTINATION bin)
 
 enable_testing()
-foreach(t config ring fir filler router clockslave sink)
+foreach(t config ring fir filler router clockslave sink events simgen)
   add_executable(test_${t} tests/test_${t}.c)
   target_link_libraries(test_${t} PRIVATE sdrh_core)
   add_test(NAME ${t} COMMAND test_${t})
