@@ -53,6 +53,7 @@ impl App {
         DevStatus {
             model: tr.model.clone(),
             id: tr.id,
+            matched_id: self.ids[i].followed(),
             state: t.st.name(),
             period_s: if tracking { t.period } else { t.p_old },
             phase_sigma_ms: if tracking {

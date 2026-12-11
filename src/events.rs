@@ -47,6 +47,12 @@ pub fn parse_event(line: &str) -> Option<RtlEvent> {
     })
 }
 
+/// True when `ev` has the model of `t` and, if `t` names a channel, that
+/// channel. Which id is followed is decided by [`crate::idtrack`].
+pub fn same_sensor_kind(ev: &RtlEvent, t: &TrackCfg) -> bool {
+    ev.model == t.model && t.channel.is_none_or(|ch| ev.channel == Some(ch))
+}
+
 /// Index of the first matching track entry. A track with `id: None` matches
 /// any id; one with a channel requires the event to carry that channel.
 pub fn match_track(ev: &RtlEvent, tracks: &[TrackCfg]) -> Option<usize> {

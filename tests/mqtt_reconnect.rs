@@ -116,7 +116,7 @@ fn reconnect_reannounces_and_resubscribes() {
         .iter()
         .filter(|(t, _)| t.starts_with("homeassistant/"))
         .count();
-    assert_eq!(disc, 12, "{got:?}");
+    assert_eq!(disc, 13, "{got:?}");
     // The mode subscription is live again.
     let mut o = MqttOptions::new("cmd-probe", "127.0.0.1", port);
     o.set_keep_alive(Duration::from_secs(5));

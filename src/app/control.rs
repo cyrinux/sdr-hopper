@@ -21,7 +21,8 @@ use crate::config::RunMode;
 use crate::defaults::{
     CHILD_STOP_GRACE_S, READSB_PIPE_BYTES, STATE_SAVE_EVERY_S, STATUS_EVERY_S, STREAM_STALL_S,
 };
-use crate::events::{match_track, parse_event, LineBuf};
+use crate::events::{parse_event, same_sensor_kind, LineBuf, RtlEvent};
+use crate::idtrack::Verdict;
 use crate::state::SavedState;
 use crate::time::{mono_now, sleep_s, wall_now};
 
@@ -114,7 +115,7 @@ impl App {
         let Some(ev) = parse_event(&l.text) else {
             return;
         };
-        let Some(dev) = match_track(&ev, &self.cfg.track) else {
+        let Some(dev) = self.match_event(&ev, l.t) else {
             self.other_events += 1;
             return;
         };
@@ -126,6 +127,47 @@ impl App {
             l.t - self.sched.dev[dev].trk.phi
         );
         self.sched = self.sched.clone().on_event(dev, l.t);
+    }
+
+    /// The track entry an event belongs to: same model (and channel, when
+    /// configured) and the id that entry follows, possibly adopting a new
+    /// id after a battery change (see [`crate::idtrack`]).
+    fn followed_ids(&self) -> Vec<Option<i64>> {
+        self.ids.iter().map(|t| t.followed()).collect()
+    }
+
+    fn match_event(&mut self, ev: &RtlEvent, t: f64) -> Option<usize> {
+        (0..self.cfg.track.len()).find(|&i| {
+            if !same_sensor_kind(ev, &self.cfg.track[i]) {
+                return false;
+            }
+            let silent = t - self.last_decode[i].unwrap_or(self.started);
+            let trk = &self.sched.dev[i].trk;
+            let period = if trk.is_tracking() {
+                trk.period
+            } else {
+                trk.p_old
+            };
+            match self.ids[i].on_event(ev.id, silent, period) {
+                Verdict::Match => true,
+                Verdict::Adopted { from: None, to } => {
+                    info!("{}: following id {to}", ev.model);
+                    true
+                }
+                Verdict::Adopted {
+                    from: Some(from),
+                    to,
+                } => {
+                    warn!(
+                        "{}: id {from} silent for {silent:.0} s, now following id {to} \
+                         (battery change?); the learned period is kept",
+                        ev.model
+                    );
+                    true
+                }
+                Verdict::Foreign => false,
+            }
+        })
     }
 
     fn apply_override(&mut self, now: f64) {
@@ -269,7 +311,8 @@ impl App {
         if self.saver.as_ref().is_some_and(|h| !h.is_finished()) {
             return;
         }
-        let st = SavedState::capture(&self.sched, &self.cfg, now, wall_now());
+        let st = SavedState::capture(&self.sched, &self.cfg, now, wall_now())
+            .with_matched(&self.cfg, &self.followed_ids());
         let path = PathBuf::from(&self.cfg.state_file);
         self.saver = std::thread::Builder::new()
             .name("state-save".into())
@@ -305,7 +348,8 @@ impl App {
             join_by(h, deadline, "state saver");
         }
         if !self.cfg.state_file.is_empty() {
-            let st = SavedState::capture(&self.sched, &self.cfg, mono_now(), wall_now());
+            let st = SavedState::capture(&self.sched, &self.cfg, mono_now(), wall_now())
+                .with_matched(&self.cfg, &self.followed_ids());
             save(&st, &PathBuf::from(&self.cfg.state_file));
         }
         let (tuner, radio) = (self.tuner.clone(), self.radio.clone());

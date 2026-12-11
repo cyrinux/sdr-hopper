@@ -3,6 +3,17 @@
 All notable changes are listed here. The format follows Keep a Changelog and
 the project uses semantic versioning.
 
+## [Unreleased]
+
+- Sensor ids: a `track` entry is keyed by model and channel. It follows the
+  configured id, or the first id heard without one, and adopts a new id on
+  the same model/channel once the followed one has been silent for 4
+  periods and the new one has been heard twice (battery change). The
+  learned period is kept, and the followed id is saved across restarts.
+- `matched_id` in `/status` and as a Home Assistant sensor.
+- Behaviour change: a `track` entry without `id` no longer accepts every id
+  of its model; it follows the first one heard.
+
 ## [0.1.2] - 2026-12-11
 
 - Cargo.lock: the 0.1.1 bump left the rtlsdr-ffi workspace crate at 0.1.0,
