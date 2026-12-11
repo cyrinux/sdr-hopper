@@ -222,7 +222,7 @@ pub fn validate(c: &Config) -> R {
     readsb(c)?;
     rtl433(c)?;
     mqtt(c)?;
-    tracks(c)?;
     learner(c)?;
-    http(c)
+    http(c)?;
+    tracks(c)
 }

@@ -1,0 +1,297 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Control loop: a 10 ms tick that feeds decode times to the scheduler,
+//! drives the tuner, supervises the children and the radio, and publishes
+//! status. Nothing here blocks on I/O: rtl_433 lines arrive through a
+//! channel (timestamped by their reader thread), HTTP and MQTT have their
+//! own threads, and state files are written by a short-lived thread.
+
+use std::io::Read;
+use std::os::fd::AsFd;
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{self, Sender};
+use std::time::Duration;
+
+use nix::fcntl::{fcntl, FcntlArg};
+use tracing::{debug, error, info, warn};
+
+use super::{App, Line, EXIT_CHILD_FAILED, EXIT_OK, EXIT_RADIO_LOST};
+use crate::child::{stop_all, Managed};
+use crate::config::RunMode;
+use crate::defaults::{
+    CHILD_STOP_GRACE_S, READSB_PIPE_BYTES, STATE_SAVE_EVERY_S, STATUS_EVERY_S, STREAM_STALL_S,
+};
+use crate::events::{match_track, parse_event, LineBuf};
+use crate::state::SavedState;
+use crate::time::{mono_now, sleep_s, wall_now};
+
+const TICK_S: f64 = 0.010;
+const PUBLISH_EVERY_S: f64 = 1.0;
+/// readsb not reading its stdin for this long counts as hung.
+const SINK_STALL_S: f64 = 10.0;
+
+fn read_lines(mut out: std::process::ChildStdout, tx: Sender<Line>) {
+    let mut lb = LineBuf::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        match out.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                let t = mono_now();
+                let mut gone = false;
+                lb.feed(&buf[..n], |l| {
+                    gone |= tx
+                        .send(Line {
+                            text: l.to_string(),
+                            t,
+                        })
+                        .is_err()
+                });
+                if gone {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+impl App {
+    /// Runs until SIGTERM/SIGINT or a fatal condition; returns the exit code
+    /// after shutting everything down.
+    pub fn run(mut self) -> i32 {
+        let code = loop {
+            if self.term.load(Ordering::Acquire) {
+                info!("signal: stopping");
+                break EXIT_OK;
+            }
+            let now = mono_now();
+            if let Some(code) = self.step(now) {
+                break code;
+            }
+            sleep_s(TICK_S - (mono_now() - now));
+        };
+        self.shutdown();
+        code
+    }
+
+    fn step(&mut self, now: f64) -> Option<i32> {
+        self.drain_lines();
+        self.apply_override(now);
+        let ts = self.tuner.status();
+        self.sched = self.sched.clone().set_t_switch(ts.t_switch).tick(now);
+        self.tuner.request(self.sched.want(now).band);
+        if self.sched.mode != self.last_mode {
+            info!(
+                "mode {} -> {}",
+                self.last_mode.name(),
+                self.sched.mode.name()
+            );
+            self.last_mode = self.sched.mode;
+            self.next_status = now;
+        }
+        if let Some(code) = self.supervise(now) {
+            return Some(code);
+        }
+        if let Some(code) = self.check_radio(now) {
+            return Some(code);
+        }
+        self.periodic(now);
+        None
+    }
+
+    fn drain_lines(&mut self) {
+        let Some(rx) = &self.lines else { return };
+        let lines: Vec<Line> = rx.try_iter().collect();
+        lines.into_iter().for_each(|l| self.on_line(&l));
+    }
+
+    fn on_line(&mut self, l: &Line) {
+        self.n_lines += 1;
+        let Some(ev) = parse_event(&l.text) else {
+            return;
+        };
+        let Some(dev) = match_track(&ev, &self.cfg.track) else {
+            self.other_events += 1;
+            return;
+        };
+        self.decodes[dev] += 1;
+        self.last_decode[dev] = Some(l.t);
+        debug!(
+            "decode {} at {:+.3} s from prediction",
+            ev.model,
+            l.t - self.sched.dev[dev].trk.phi
+        );
+        self.sched = self.sched.clone().on_event(dev, l.t);
+    }
+
+    fn apply_override(&mut self, now: f64) {
+        let Some(m) = self.mqtt.as_ref().and_then(|q| q.take_override()) else {
+            return;
+        };
+        if m == self.sched.override_mode {
+            return;
+        }
+        info!("mode override: {}", m.name());
+        self.sched = self.sched.clone().set_override(m, now);
+        self.ctl.set_hopping(m == RunMode::Auto);
+    }
+
+    fn supervise(&mut self, now: f64) -> Option<i32> {
+        if let Some(r) = self.readsb.as_mut() {
+            if let Some(e) = r.poll_exit(now) {
+                if let Some(s) = &self.sink_1090 {
+                    s.detach();
+                }
+                if e.give_up {
+                    error!("readsb failed too many times in a row, giving up");
+                    return Some(EXIT_CHILD_FAILED);
+                }
+            }
+        }
+        if let Some(e) = self.rtl433.poll_exit(now) {
+            self.lines = None;
+            if e.give_up {
+                error!("rtl_433 failed too many times in a row, giving up");
+                return Some(EXIT_CHILD_FAILED);
+            }
+        }
+        self.watch_readsb_stall(now);
+        self.spawn_due(now);
+        None
+    }
+
+    fn watch_readsb_stall(&mut self, now: f64) {
+        let stalled = self.sink_1090.as_ref().map_or(0.0, |s| s.stalled_for(now));
+        if stalled > SINK_STALL_S {
+            if let Some(r) = self.readsb.as_mut().filter(|r| r.pid().is_some()) {
+                warn!("readsb has not read its input for {stalled:.0} s, killing it");
+                r.kill_now();
+            }
+        }
+    }
+
+    fn spawn_due(&mut self, now: f64) {
+        if let (Some(r), Some(sink)) = (self.readsb.as_mut(), self.sink_1090.as_ref()) {
+            if r.due(now) {
+                if let Ok(sp) = r.spawn(now) {
+                    if let Some(stdin) = sp.stdin {
+                        if let Err(e) =
+                            fcntl(stdin.as_fd(), FcntlArg::F_SETPIPE_SZ(READSB_PIPE_BYTES))
+                        {
+                            debug!("cannot enlarge the readsb pipe: {e}");
+                        }
+                        sink.attach(Box::new(stdin));
+                        self.ctl.request_clock_reset(now);
+                    }
+                }
+            }
+        }
+        if self.rtl433.due(now) {
+            if let Ok(sp) = self.rtl433.spawn(now) {
+                self.lines = sp.stdout.map(|out| {
+                    let (tx, rx) = mpsc::channel();
+                    let spawned = std::thread::Builder::new()
+                        .name("rtl_433-out".into())
+                        .spawn(move || read_lines(out, tx));
+                    if let Err(e) = spawned {
+                        error!("cannot start the rtl_433 reader thread: {e}");
+                    }
+                    rx
+                });
+            }
+        }
+    }
+
+    /// The radio is lost when its stream ended or no buffer arrived for
+    /// `STREAM_STALL_S`: exit non-zero so the supervisor restarts us.
+    fn check_radio(&mut self, now: f64) -> Option<i32> {
+        let seq = self.ctl.seq();
+        if seq != self.last_seq.0 {
+            self.last_seq = (seq, now);
+        }
+        if self.radio.stream_ended() {
+            error!("radio stream ended: exiting");
+            return Some(EXIT_RADIO_LOST);
+        }
+        if now - self.last_seq.1 > STREAM_STALL_S {
+            error!("no samples from the radio for {STREAM_STALL_S} s: exiting");
+            return Some(EXIT_RADIO_LOST);
+        }
+        None
+    }
+
+    fn periodic(&mut self, now: f64) {
+        if now >= self.next_publish {
+            self.publish_http(now);
+            self.next_publish = now + PUBLISH_EVERY_S;
+        }
+        if now >= self.next_status {
+            self.duty_sample(now);
+            if let Some(m) = &self.mqtt {
+                m.publish_status(&self.snapshot(now).to_json());
+            }
+            self.next_status = now + STATUS_EVERY_S;
+        }
+        if self.hup.swap(false, Ordering::AcqRel) || now >= self.next_save {
+            self.save_state_async(now);
+            self.next_save = now + STATE_SAVE_EVERY_S;
+        }
+    }
+
+    fn save_state_async(&mut self, now: f64) {
+        if self.cfg.state_file.is_empty() {
+            return;
+        }
+        if self.saver.as_ref().is_some_and(|h| !h.is_finished()) {
+            return;
+        }
+        let st = SavedState::capture(&self.sched, &self.cfg, now, wall_now());
+        let path = PathBuf::from(&self.cfg.state_file);
+        self.saver = std::thread::Builder::new()
+            .name("state-save".into())
+            .spawn(move || save(&st, &path))
+            .ok();
+    }
+
+    fn shutdown(mut self) {
+        self.tuner.stop();
+        self.radio.stop();
+        // Close the decoders' inputs first: blocked on a silent pipe or
+        // socket, they would not act on SIGTERM until the grace expires.
+        self.rtltcp.close();
+        if let Some(s) = &self.sink_1090 {
+            s.detach();
+        }
+        self.sink_433.detach();
+        std::thread::sleep(Duration::from_millis(50));
+        let mut kids: Vec<&mut Managed> = self.readsb.iter_mut().collect();
+        kids.push(&mut self.rtl433);
+        let took = stop_all(&mut kids, Duration::from_secs_f64(CHILD_STOP_GRACE_S));
+        info!("children stopped in {:.2} s", took.as_secs_f64());
+        if let Some(s) = &self.sink_1090 {
+            s.stop();
+        }
+        self.sink_433.stop();
+        if let Some(h) = self.saver.take() {
+            let _ = h.join();
+        }
+        if !self.cfg.state_file.is_empty() {
+            let st = SavedState::capture(&self.sched, &self.cfg, mono_now(), wall_now());
+            save(&st, &PathBuf::from(&self.cfg.state_file));
+        }
+        if let Some(m) = self.mqtt.take() {
+            m.stop();
+        }
+        if let Some(h) = self.http.take() {
+            h.stop();
+        }
+        info!("stopped");
+    }
+}
+
+fn save(st: &SavedState, path: &std::path::Path) {
+    match st.save(path) {
+        Ok(()) => debug!("state saved ({} devices)", st.devices.len()),
+        Err(e) => warn!("cannot save state to {}: {e}", path.display()),
+    }
+}

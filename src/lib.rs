@@ -5,20 +5,32 @@
 #![forbid(unsafe_code)]
 
 pub mod acquire;
+pub mod app;
 pub mod band;
+pub mod bench;
+pub mod child;
 pub mod clockslave;
 pub mod config;
 pub mod config_check;
+#[cfg(test)]
+mod config_tests;
 pub mod defaults;
-pub mod learner;
-pub mod scheduler;
-pub mod state;
 pub mod events;
 pub mod filler;
 pub mod fir;
+pub mod http;
+pub mod learner;
+pub mod mqtt;
 pub mod radio;
+pub mod record;
 pub mod router;
+pub mod rtltcp;
+pub mod scheduler;
 pub mod simgen;
+pub mod sink;
+pub mod state;
+pub mod status;
 pub mod time;
+pub mod tuner;
 #[cfg(test)]
 mod world_sim;

@@ -52,8 +52,8 @@ pub fn parse_event(line: &str) -> Option<RtlEvent> {
 pub fn match_track(ev: &RtlEvent, tracks: &[TrackCfg]) -> Option<usize> {
     tracks.iter().position(|t| {
         ev.model == t.model
-            && t.id.map_or(true, |id| ev.id == Some(id))
-            && t.channel.map_or(true, |ch| ev.channel == Some(ch))
+            && t.id.is_none_or(|id| ev.id == Some(id))
+            && t.channel.is_none_or(|ch| ev.channel == Some(ch))
     })
 }
 

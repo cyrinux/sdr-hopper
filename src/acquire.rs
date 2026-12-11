@@ -165,7 +165,7 @@ mod tests {
             ..lcfg()
         };
         let p30 = [0.0, 30.0, 60.0, 90.0, 120.0];
-        assert!(fit(&p30, &c20).map_or(true, |a| a.period <= 20.0));
+        assert!(fit(&p30, &c20).is_none_or(|a| a.period <= 20.0));
         // Too close for the minimum period.
         assert!(fit(&[0.0, 2.0, 4.0, 6.0, 8.0], &c).is_none());
         // Non-finite input never locks.
