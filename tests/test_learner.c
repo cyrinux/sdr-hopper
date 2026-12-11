@@ -172,6 +172,7 @@ TEST(duty_cap_shrinks_margins)
     config c;
     config_defaults(&c);
     c.learner.max_433_duty = 0.05;
+    c.track[0].burst_ms = 400;
     sched s = sched_init(&c, 0);
     acq_result a = {.period = 30, .phi = 100, .sigma = 0.15, .span = 4, .n = 5};
     s.trk[0] = trk_lock(s.trk[0], &a, 100);
@@ -191,6 +192,7 @@ TEST(want_follows_windows_and_merges)
     config c;
     config_defaults(&c);
     c.n_track = 2;
+    c.track[0].burst_ms = 400;
     c.track[1] = c.track[0];
     c.track[1].id = 5;
     sched s = sched_set_t_switch(sched_init(&c, 0), 0.1);

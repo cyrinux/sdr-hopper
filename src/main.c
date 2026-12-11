@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "app.h"
 #include "bench.h"
 #include "config.h"
 #include "log.h"
@@ -67,6 +68,9 @@ int main(int argc, char **argv)
         return record_capture(&c, o.radio, o.record, o.out);
     if (!o.config)
         return usage(), 2;
-    LOGI("daemon not implemented yet");
-    return 0;
+    static app a;
+    int code = app_init(&a, &c, o.radio) == 0 ? app_run(&a) : 1;
+    app_teardown(&a);
+    LOGI("exit %d", code);
+    return code;
 }

@@ -54,3 +54,12 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-format
       - run: clang-format --dry-run --Werror src/*.c src/*.h tests/*.c tests/*.h
+
+  e2e-sim:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build test image
+        run: docker build --target e2e -t sdr-hopper:e2e -f docker/Dockerfile .
+      - name: Simulated end-to-end run
+        run: docker run --rm sdr-hopper:e2e

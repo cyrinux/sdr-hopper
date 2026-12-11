@@ -40,7 +40,7 @@ RUN mkdir -p /out/licenses/rtl-sdr /out/licenses/readsb /out/licenses/rtl_433 /o
          echo "rtl_433 https://github.com/merbanan/rtl_433 $(git -C rtl_433 rev-parse HEAD)"; \
          echo "sdr-hopper https://github.com/cyrinux/sdr-hopper"; } > /out/SOURCES
 
-FROM ${DEBIAN}
+FROM ${DEBIAN} AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \
       libusb-1.0-0 libzstd1 zlib1g libmosquitto1 ca-certificates curl jq \
     && rm -rf /var/lib/apt/lists/*
@@ -51,3 +51,14 @@ COPY --from=build /out/SOURCES /usr/share/licenses/SOURCES
 RUN ldconfig && sdr-hopper --version && readsb --version && rtl_433 -V
 ENTRYPOINT ["sdr-hopper"]
 CMD ["--config", "/etc/sdr-hopper/config.json"]
+
+# Test image for tests/e2e_sim.sh: docker build --target e2e -f docker/Dockerfile .
+FROM runtime AS e2e
+RUN apt-get update && apt-get install -y --no-install-recommends mosquitto mosquitto-clients python3 \
+    && rm -rf /var/lib/apt/lists/*
+COPY tests/e2e_sim.sh /usr/local/bin/e2e_sim.sh
+ENTRYPOINT ["/usr/local/bin/e2e_sim.sh"]
+CMD []
+
+# Default target: the runtime image.
+FROM runtime

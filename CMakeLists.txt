@@ -40,12 +40,14 @@ target_compile_options(cjson PRIVATE -w)
 add_library(sdrh_core STATIC
   src/log.c src/config.c src/config_fields.c src/ring.c src/fir.c src/filler.c
   src/router.c src/clockslave.c src/sink.c src/rtltcp.c src/events.c src/child.c
-  src/simgen.c src/acquire.c src/learner.c src/scheduler.c)
+  src/simgen.c src/acquire.c src/learner.c src/scheduler.c src/state.c src/status_json.c
+  src/http.c)
 target_include_directories(sdrh_core PUBLIC src)
 target_link_libraries(sdrh_core PUBLIC cjson m Threads::Threads)
 
 set(SDRH_IO_SOURCES
-  src/main.c src/radio.c src/radio_sim.c src/radio_file.c src/bench.c src/record.c)
+  src/main.c src/app.c src/app_loop.c src/app_status.c src/tuner.c src/mqtt.c src/radio.c
+  src/radio_sim.c src/radio_file.c src/bench.c src/record.c)
 add_executable(sdr-hopper ${SDRH_IO_SOURCES})
 target_link_libraries(sdr-hopper PRIVATE sdrh_core)
 
@@ -73,7 +75,7 @@ endif()
 install(TARGETS sdr-hopper RUNTIME DESTINATION bin)
 
 enable_testing()
-foreach(t config ring fir filler router clockslave sink events simgen learner sched)
+foreach(t config ring fir filler router clockslave sink events simgen learner sched state status)
   add_executable(test_${t} tests/test_${t}.c)
   target_link_libraries(test_${t} PRIVATE sdrh_core)
   add_test(NAME ${t} COMMAND test_${t})
