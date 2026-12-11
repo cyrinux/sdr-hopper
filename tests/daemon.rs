@@ -146,3 +146,120 @@ fn sigterm_is_quick_with_the_mqtt_broker_unreachable() {
         "shutdown took {took:?}\n{log}"
     );
 }
+
+fn mode_config(dir: &Path, mode: &str, readsb: &str, rtl433: &str) -> PathBuf {
+    let p = config(dir, readsb, rtl433, 0);
+    let mut v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+    v["mode"] = mode.into();
+    std::fs::write(&p, v.to_string()).unwrap();
+    p
+}
+
+fn sigterm_and_time(c: &mut Child) -> (Option<i32>, Duration) {
+    let t0 = Instant::now();
+    kill(Pid::from_raw(c.id() as i32), Signal::SIGTERM).unwrap();
+    let code = wait_exit(c, Duration::from_secs(15));
+    (code, t0.elapsed())
+}
+
+fn wait_log(log: &Path, needle: &str, limit: Duration) -> String {
+    let t0 = Instant::now();
+    loop {
+        let s = std::fs::read_to_string(log).unwrap_or_default();
+        if s.contains(needle) || t0.elapsed() > limit {
+            return s;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Review H1 reproduction: a local process other than our rtl_433 connects
+/// to the rtl_tcp port first and never reads. It must be refused (so
+/// rtl_433 still gets the stream) and must not block shutdown.
+#[test]
+fn a_foreign_stalled_rtl_tcp_client_is_refused_and_shutdown_stays_quick() {
+    let d = workdir("stall433");
+    let readsb = script(&d, "readsb", "exec cat > /dev/null");
+    // rtl_433 stub: waits so the intruder connects first, then reads its
+    // stream forever (like the real decoder).
+    let rtl433 = script(
+        &d,
+        "rtl_433",
+        r#"sleep 1; exec python3 -c '
+import socket, sys, time
+dev = sys.argv[sys.argv.index("-d") + 1].split(":")
+s = socket.create_connection((dev[1], int(dev[2])))
+while s.recv(65536):
+    pass
+time.sleep(1000)
+' "$@""#,
+    );
+    if Command::new("python3").arg("-V").output().is_err() {
+        eprintln!("python3 not found: skipped");
+        return;
+    }
+    let cfg = mode_config(&d, "rtl433_only", &readsb, &rtl433);
+    let log = d.join("log");
+    let mut c = start(&cfg, "sim:period=8", &log);
+    let s = wait_log(&log, "rtl_tcp port ", Duration::from_secs(5));
+    let port: u16 = s
+        .split("rtl_tcp port ")
+        .nth(1)
+        .and_then(|t| t.split_whitespace().next())
+        .and_then(|p| p.parse().ok())
+        .expect("port in the log");
+    let intruder = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let s = wait_log(&log, "rtl_tcp client connected", Duration::from_secs(5));
+    assert!(s.contains("refused a connection"), "{s}");
+    // A second intruder once rtl_433 is streaming must not take over the
+    // stream: with the old code it replaced rtl_433, and its stalled socket
+    // could block the writer and shutdown forever.
+    // Tiny receive buffer, never read (the unit test in rtltcp.rs covers
+    // the blocked-writer case deterministically).
+    let mut late = Command::new("python3")
+        .args([
+            "-c",
+            "import socket,sys,time\n\
+             s=socket.socket()\n\
+             s.setsockopt(socket.SOL_SOCKET,socket.SO_RCVBUF,4096)\n\
+             s.connect(('127.0.0.1',int(sys.argv[1])))\n\
+             time.sleep(60)",
+            &port.to_string(),
+        ])
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    let s = std::fs::read_to_string(&log).unwrap();
+    assert!(!s.contains("replaces the previous one"), "{s}");
+    let (code, took) = sigterm_and_time(&mut c);
+    let _ = late.kill();
+    let _ = late.wait();
+    drop(intruder);
+    let s = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(code, Some(0), "{s}");
+    assert!(took < Duration::from_secs(4), "shutdown took {took:?}\n{s}");
+}
+
+/// Review H2: a radio whose stop() hangs (wedged USB device) must not hold
+/// the process past the shutdown deadline.
+#[test]
+fn sigterm_is_bounded_with_a_wedged_radio() {
+    let d = workdir("wedged");
+    let readsb = script(&d, "readsb", "exec cat > /dev/null");
+    let rtl433 = script(&d, "rtl_433", "exec sleep 1000");
+    let cfg = config(&d, &readsb, &rtl433, 0);
+    let mut c = start(&cfg, "sim:period=8,stop_hang_s=30", &d.join("log"));
+    std::thread::sleep(Duration::from_millis(1500));
+    let (code, took) = sigterm_and_time(&mut c);
+    let log = std::fs::read_to_string(d.join("log")).unwrap();
+    assert_eq!(code, Some(0), "{log}");
+    assert!(
+        took < Duration::from_secs(4),
+        "shutdown took {took:?}\n{log}"
+    );
+    assert!(
+        d.join("state.json").exists(),
+        "state saved before the radio stop"
+    );
+}

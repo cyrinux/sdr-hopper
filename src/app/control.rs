@@ -10,7 +10,7 @@ use std::os::fd::AsFd;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use nix::fcntl::{fcntl, FcntlArg};
 use tracing::{debug, error, info, warn};
@@ -29,6 +29,9 @@ const TICK_S: f64 = 0.010;
 const PUBLISH_EVERY_S: f64 = 1.0;
 /// readsb not reading its stdin for this long counts as hung.
 const SINK_STALL_S: f64 = 10.0;
+/// Whole shutdown budget; the exit watchdog fires after it (SIGTERM to gone < 4 s).
+const SHUTDOWN_DEADLINE: Duration = Duration::from_millis(3500);
+const EXIT_GRACE: Duration = Duration::from_millis(300);
 
 fn read_lines(mut out: std::process::ChildStdout, tx: Sender<Line>) {
     let mut lb = LineBuf::new();
@@ -70,7 +73,7 @@ impl App {
             }
             sleep_s(TICK_S - (mono_now() - now));
         };
-        self.shutdown();
+        self.shutdown(code);
         code
     }
 
@@ -188,6 +191,9 @@ impl App {
         }
         if self.rtl433.due(now) {
             if let Ok(sp) = self.rtl433.spawn(now) {
+                if let Some(pid) = self.rtl433.pid() {
+                    self.rtltcp.expect(pid);
+                }
                 self.lines = sp.stdout.map(|out| {
                     let (tx, rx) = mpsc::channel();
                     let spawned = std::thread::Builder::new()
@@ -253,41 +259,86 @@ impl App {
             .ok();
     }
 
-    fn shutdown(mut self) {
-        // Decoders first, so they cannot outlive us even if the USB device
-        // is wedged. Close their inputs first: blocked on a silent pipe or
+    /// Stops everything within `SHUTDOWN_DEADLINE`: decoders first (in
+    /// parallel with the MQTT goodbye), then the state, then the radio side
+    /// with bounded waits. A watchdog exits the process with `code` if any
+    /// step still hangs (a wedged USB device, a stuck socket).
+    fn shutdown(mut self, code: i32) {
+        let t0 = Instant::now();
+        let deadline = t0 + SHUTDOWN_DEADLINE;
+        spawn_exit_watchdog(code, SHUTDOWN_DEADLINE + EXIT_GRACE);
+        let mqtt = self.mqtt.take().map(|m| {
+            std::thread::Builder::new()
+                .name("mqtt-stop".into())
+                .spawn(move || m.stop())
+        });
+        // Close the decoders' inputs first: blocked on a silent pipe or
         // socket, they would not act on SIGTERM until the grace expires.
         self.rtltcp.close();
         if let Some(s) = &self.sink_1090 {
             s.detach();
         }
         self.sink_433.detach();
-        std::thread::sleep(Duration::from_millis(50));
         let mut kids: Vec<&mut Managed> = self.readsb.iter_mut().collect();
         kids.push(&mut self.rtl433);
         let took = stop_all(&mut kids, Duration::from_secs_f64(CHILD_STOP_GRACE_S));
         info!("children stopped in {:.2} s", took.as_secs_f64());
-        self.tuner.stop();
-        self.radio.stop();
-        if let Some(s) = &self.sink_1090 {
-            s.stop();
-        }
-        self.sink_433.stop();
         if let Some(h) = self.saver.take() {
-            let _ = h.join();
+            join_by(h, deadline, "state saver");
         }
         if !self.cfg.state_file.is_empty() {
             let st = SavedState::capture(&self.sched, &self.cfg, mono_now(), wall_now());
             save(&st, &PathBuf::from(&self.cfg.state_file));
         }
-        if let Some(m) = self.mqtt.take() {
-            m.stop();
+        let (tuner, radio) = (self.tuner.clone(), self.radio.clone());
+        let radio_side = std::thread::Builder::new()
+            .name("radio-stop".into())
+            .spawn(move || {
+                tuner.stop();
+                radio.stop();
+            });
+        if let Ok(h) = radio_side {
+            // Leave time for the cheap steps below even if the radio hangs.
+            join_by(h, deadline - Duration::from_millis(300), "radio");
+        }
+        if let Some(s) = &self.sink_1090 {
+            s.stop_by(deadline);
+        }
+        self.sink_433.stop_by(deadline);
+        if let Some(Ok(h)) = mqtt {
+            join_by(h, deadline, "mqtt");
         }
         if let Some(h) = self.http.take() {
             h.stop();
         }
-        info!("stopped");
+        info!("stopped in {:.2} s", t0.elapsed().as_secs_f64());
     }
+}
+
+/// Waits for `h` until `deadline`, then leaves it behind.
+fn join_by(h: std::thread::JoinHandle<()>, deadline: Instant, what: &str) {
+    while !h.is_finished() {
+        if Instant::now() >= deadline {
+            warn!("{what} did not stop in time; leaving it behind");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = h.join();
+}
+
+/// Backstop: whatever hangs, the process exits with `code` after `after`.
+fn spawn_exit_watchdog(code: i32, after: Duration) {
+    let _ = std::thread::Builder::new()
+        .name("exit-watchdog".into())
+        .spawn(move || {
+            std::thread::sleep(after);
+            error!(
+                "shutdown exceeded {:.1} s; exiting now",
+                after.as_secs_f64()
+            );
+            std::process::exit(code);
+        });
 }
 
 fn save(st: &SavedState, path: &std::path::Path) {

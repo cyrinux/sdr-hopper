@@ -48,7 +48,7 @@ pub struct Line {
 pub struct App {
     cfg: Config,
     // Field order is drop order: stop the producer side first.
-    tuner: Tuner,
+    tuner: Arc<Tuner>,
     radio: Arc<dyn Radio>,
     readsb: Option<Managed>,
     rtl433: Managed,
@@ -139,7 +139,7 @@ impl App {
         let mut router = Router::new(&cfg, p1090, p433, ctl.clone());
         radio.start(Box::new(move |b| router.process(b, mono_now())))?;
         let tuner = match Tuner::start(radio.clone(), ctl.clone(), cfg.radio.settle_buffers, band) {
-            Ok(t) => t,
+            Ok(t) => Arc::new(t),
             Err(e) => {
                 radio.stop();
                 return Err(e).context("cannot start the tuner thread");

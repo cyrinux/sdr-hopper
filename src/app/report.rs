@@ -130,6 +130,7 @@ impl App {
         self.published
             .healthy
             .store(self.healthy(now), Ordering::Release);
+        self.published.touch();
     }
 }
 

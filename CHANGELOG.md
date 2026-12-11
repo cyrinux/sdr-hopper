@@ -26,7 +26,11 @@ First release.
   loop; decoders run with a default signal mask and a scrubbed environment;
   SIGTERM stops everything within 4 s; dongle loss exits with status 2;
   MQTT host and topic base are validated against rtl_433 option injection;
-  the saved state is bounds-checked on load.
+  the saved state is bounds-checked on load; the rtl_tcp server accepts
+  only the rtl_433 process it spawned and drops clients that stop reading;
+  shutdown has one 3.5 s deadline with an exit watchdog, so a wedged USB
+  device cannot hold the process; /healthz answers even under a connection
+  flood and turns red when the control loop stops publishing.
 - Docker image with rtl-sdr-blog, readsb and rtl_433 built from pinned
   releases, running unprivileged with a health check; CI with clippy,
   rustfmt, tests on amd64 and arm64, an 80 % coverage gate on the core

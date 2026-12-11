@@ -9,7 +9,8 @@
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -19,9 +20,12 @@ use tracing::{info, warn};
 use crate::defaults::{HTTP_IO_TIMEOUT_S, HTTP_MAX_CLIENTS};
 
 const MAX_REQUEST: usize = 4096;
-const ACCEPT_POLL: Duration = Duration::from_millis(50);
-/// Budget for a request handled on the accept thread when at the limit.
-const INLINE_IO: Duration = Duration::from_millis(250);
+const ACCEPT_POLL: Duration = Duration::from_millis(20);
+/// Connections beyond the worker limit wait here (non-blocking) for at most
+/// this long; only /healthz is answered for them.
+const OVERFLOW_WAIT: Duration = Duration::from_millis(1000);
+const OVERFLOW_MAX: usize = 64;
+const OVERFLOW_POLL: Duration = Duration::from_millis(5);
 
 const DATA_FILES: &[&str] = &["aircraft.json", "receiver.json", "stats.json"];
 const MAX_FILE_BYTES: u64 = 16 << 20;
@@ -31,7 +35,33 @@ const MAX_FILE_BYTES: u64 = 16 << 20;
 pub struct Published {
     pub status_json: RwLock<String>,
     pub healthy: AtomicBool,
+    /// Monotonic ms of the last publish; 0 = never.
+    pub updated_ms: AtomicU64,
 }
+
+impl Published {
+    /// Called by the control loop on every publish.
+    pub fn touch(&self) {
+        self.updated_ms.store(now_ms(), Ordering::Release);
+    }
+
+    /// Healthy, and the control loop published within `HEALTH_FRESH_MS`:
+    /// a hung loop turns /healthz red.
+    pub fn is_healthy(&self) -> bool {
+        let t = self.updated_ms.load(Ordering::Acquire);
+        self.healthy.load(Ordering::Acquire)
+            && t != 0
+            && now_ms().saturating_sub(t) <= HEALTH_FRESH_MS
+    }
+}
+
+/// Monotonic ms, offset so that "some seconds ago" never underflows.
+fn now_ms() -> u64 {
+    (crate::time::mono_now() * 1000.0) as u64 + 3_600_000
+}
+
+/// Older snapshots make /healthz fail.
+const HEALTH_FRESH_MS: u64 = 5000;
 
 pub struct Reply {
     pub code: u16,
@@ -79,7 +109,7 @@ pub fn route(method: &str, url: &str, json_dir: &Path, p: &Published) -> Reply {
                 .clone()
                 .into_bytes(),
         },
-        "/healthz" if p.healthy.load(Ordering::Acquire) => text(200, "ok\n"),
+        "/healthz" if p.is_healthy() => text(200, "ok\n"),
         "/healthz" => text(503, "unhealthy\n"),
         _ => match path.strip_prefix("/data/") {
             Some(f) if DATA_FILES.contains(&f) => read_data(json_dir, f),
@@ -100,6 +130,7 @@ struct Ctx {
     cors: String,
     active: AtomicUsize,
     io_timeout: Duration,
+    overflow: SyncSender<TcpStream>,
 }
 
 impl HttpServer {
@@ -114,14 +145,20 @@ impl HttpServer {
             .map_err(|e| anyhow::anyhow!("http: cannot listen on {bind}:{port}: {e}"))?;
         l.set_nonblocking(true)?;
         let addr = l.local_addr()?;
+        let (tx, rx) = mpsc::sync_channel(OVERFLOW_MAX);
         let ctx = Arc::new(Ctx {
             dir: json_dir.into(),
             published,
             cors: cors_origin.to_string(),
             active: AtomicUsize::new(0),
             io_timeout: Duration::from_secs_f64(HTTP_IO_TIMEOUT_S),
+            overflow: tx,
         });
         let stop = Arc::new(AtomicBool::new(false));
+        let (oc, os) = (ctx.clone(), stop.clone());
+        std::thread::Builder::new()
+            .name("http-overflow".into())
+            .spawn(move || overflow_loop(&rx, &oc, &os))?;
         let st = stop.clone();
         let h = std::thread::Builder::new()
             .name("http".into())
@@ -168,24 +205,109 @@ fn accept_loop(l: &TcpListener, ctx: &Arc<Ctx>, stop: &AtomicBool) {
     }
 }
 
+/// Never does I/O on the accept thread: a free worker takes the connection,
+/// otherwise the overflow thread does (or it is closed when that is full).
 fn dispatch(s: TcpStream, ctx: &Arc<Ctx>) {
     if ctx.active.fetch_add(1, Ordering::AcqRel) >= HTTP_MAX_CLIENTS {
         ctx.active.fetch_sub(1, Ordering::AcqRel);
-        // At the limit: answer /healthz (tiny) on this thread with a short
-        // budget, refuse anything else.
-        serve(s, ctx, INLINE_IO, true);
+        if let Err(TrySendError::Full(s) | TrySendError::Disconnected(s)) = ctx.overflow.try_send(s)
+        {
+            drop(s);
+        }
         return;
     }
     let c = ctx.clone();
     let spawned = std::thread::Builder::new()
         .name("http-req".into())
         .spawn(move || {
-            serve(s, &c, c.io_timeout, false);
+            serve(s, &c, c.io_timeout);
             c.active.fetch_sub(1, Ordering::AcqRel);
         });
     if spawned.is_err() {
         ctx.active.fetch_sub(1, Ordering::AcqRel);
     }
+}
+
+struct Pending {
+    s: TcpStream,
+    since: Instant,
+    buf: Vec<u8>,
+}
+
+/// Holds connections that arrived while every worker was busy, reading them
+/// without blocking. A complete GET /healthz is answered (small, so the
+/// write is effectively non-blocking); anything else gets 503; silent
+/// connections are closed after `OVERFLOW_WAIT`.
+fn overflow_loop(rx: &Receiver<TcpStream>, ctx: &Ctx, stop: &AtomicBool) {
+    let mut pend: Vec<Pending> = Vec::new();
+    while !stop.load(Ordering::Acquire) {
+        match rx.recv_timeout(OVERFLOW_POLL) {
+            Ok(s) => {
+                if s.set_nonblocking(true).is_ok() {
+                    if pend.len() >= OVERFLOW_MAX {
+                        pend.remove(0);
+                    }
+                    pend.push(Pending {
+                        s,
+                        since: Instant::now(),
+                        buf: Vec::new(),
+                    });
+                }
+                while let Ok(s) = rx.try_recv() {
+                    if pend.len() >= OVERFLOW_MAX {
+                        pend.remove(0);
+                    }
+                    if s.set_nonblocking(true).is_ok() {
+                        pend.push(Pending {
+                            s,
+                            since: Instant::now(),
+                            buf: Vec::new(),
+                        });
+                    }
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        pend.retain_mut(|p| !overflow_step(p, ctx));
+    }
+}
+
+/// Advances one pending connection; true when it is finished.
+fn overflow_step(p: &mut Pending, ctx: &Ctx) -> bool {
+    let mut chunk = [0u8; 512];
+    loop {
+        match p.s.read(&mut chunk) {
+            Ok(0) => return true,
+            Ok(n) => {
+                p.buf.extend_from_slice(&chunk[..n]);
+                if p.buf.len() >= MAX_REQUEST {
+                    return true;
+                }
+            }
+            Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(_) => return true,
+        }
+    }
+    if let Some(end) = p.buf.iter().position(|&b| b == b'\n') {
+        let line = String::from_utf8_lossy(&p.buf[..end])
+            .trim_end()
+            .to_string();
+        let mut it = line.split_whitespace();
+        let (method, url) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
+        let r = if url.split('?').next() == Some("/healthz") {
+            route(method, url, &ctx.dir, &ctx.published)
+        } else {
+            text(503, "busy\n")
+        };
+        let mut out = head(&r, &ctx.cors).into_bytes();
+        out.extend_from_slice(&r.body);
+        let _ = p.s.write(&out); // a few dozen bytes: fits the socket buffer
+        let _ = p.s.shutdown(std::net::Shutdown::Both);
+        return true;
+    }
+    p.since.elapsed() > OVERFLOW_WAIT
 }
 
 /// Reads the request head (bounded in size and time).
@@ -207,7 +329,7 @@ fn read_head(s: &mut TcpStream, deadline: Instant) -> Option<String> {
     Some(String::from_utf8_lossy(line).trim_end().to_string())
 }
 
-fn serve(mut s: TcpStream, ctx: &Ctx, io: Duration, busy: bool) {
+fn serve(mut s: TcpStream, ctx: &Ctx, io: Duration) {
     let _ = s.set_nonblocking(false);
     let _ = s.set_read_timeout(Some(io));
     let _ = s.set_write_timeout(Some(io));
@@ -216,11 +338,7 @@ fn serve(mut s: TcpStream, ctx: &Ctx, io: Duration, busy: bool) {
     };
     let mut it = line.split_whitespace();
     let (method, url) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
-    let r = if busy && url.split('?').next() != Some("/healthz") {
-        text(503, "busy\n")
-    } else {
-        route(method, url, &ctx.dir, &ctx.published)
-    };
+    let r = route(method, url, &ctx.dir, &ctx.published);
     let _ = s.write_all(head(&r, &ctx.cors).as_bytes());
     if method != "HEAD" {
         let _ = s.write_all(&r.body);
@@ -267,7 +385,12 @@ mod tests {
         );
         assert_eq!(route("GET", "/healthz", &dir, &p).code, 503);
         p.healthy.store(true, Ordering::Release);
+        assert_eq!(route("GET", "/healthz", &dir, &p).code, 503); // never published
+        p.touch();
         assert_eq!(route("GET", "/healthz", &dir, &p).code, 200);
+        // A control loop that stopped publishing 6 s ago is unhealthy.
+        p.updated_ms.store(now_ms() - 6000, Ordering::Release);
+        assert_eq!(route("GET", "/healthz", &dir, &p).code, 503);
         assert_eq!(route("POST", "/status", &dir, &p).code, 405);
         assert_eq!(route("GET", "/data/../../etc/passwd", &dir, &p).code, 404);
         assert_eq!(route("GET", "/data/aircraft.json", &dir, &p).code, 404);
@@ -294,6 +417,7 @@ mod tests {
         let p = Arc::new(Published::default());
         *p.status_json.write().unwrap() = "{}".into();
         p.healthy.store(true, Ordering::Release);
+        p.touch();
         let srv =
             HttpServer::start("127.0.0.1".parse().unwrap(), 0, "/nonexistent", "", p).unwrap();
         // More idle clients than the limit: they hold every worker slot.
@@ -336,6 +460,46 @@ mod tests {
             r.contains("Access-Control-Allow-Origin: https://example.org\r\n"),
             "{r}"
         );
+        srv.stop();
+    }
+
+    /// Reproduction of the review's H3: a stream of idle connections (one
+    /// every 20 ms) must not make /healthz time out.
+    #[test]
+    fn healthz_survives_a_stream_of_idle_connections() {
+        let p = Arc::new(Published::default());
+        p.healthy.store(true, Ordering::Release);
+        let srv = HttpServer::start(
+            "127.0.0.1".parse().unwrap(),
+            0,
+            "/nonexistent",
+            "",
+            p.clone(),
+        )
+        .unwrap();
+        let addr = srv.addr;
+        let stop = Arc::new(AtomicBool::new(false));
+        let st = stop.clone();
+        let flood = std::thread::spawn(move || {
+            let mut held = Vec::new();
+            while !st.load(Ordering::Acquire) {
+                if let Ok(c) = TcpStream::connect(addr) {
+                    held.push(c);
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        for _ in 0..5 {
+            p.touch();
+            let t0 = Instant::now();
+            let r = get(addr, "/healthz");
+            assert!(r.starts_with("HTTP/1.0 200"), "{r}");
+            assert!(t0.elapsed() < Duration::from_secs(1), "{:?}", t0.elapsed());
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        stop.store(true, Ordering::Release);
+        flood.join().unwrap();
         srv.stop();
     }
 }

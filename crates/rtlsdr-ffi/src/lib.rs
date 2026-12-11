@@ -226,7 +226,7 @@ impl Device {
         &self,
         buf_num: u32,
         buf_len: u32,
-        f: &mut dyn FnMut(&[u8]),
+        f: &mut (dyn FnMut(&[u8]) + Send),
     ) -> Result<(), Error> {
         if self.streaming.swap(true, Ordering::AcqRel) {
             return Err(Error {
@@ -234,11 +234,17 @@ impl Device {
                 code: -16,
             });
         }
-        let mut cb: &mut dyn FnMut(&[u8]) = f;
-        let ctx = &mut cb as *mut &mut dyn FnMut(&[u8]) as *mut c_void;
-        // SAFETY: `ctx` points to `cb` on this stack frame, which outlives the
-        // call: rtlsdr_read_async only invokes the callback before it returns,
-        // always on this thread.
+        let mut cb: &mut (dyn FnMut(&[u8]) + Send) = f;
+        let ctx = &mut cb as *mut &mut (dyn FnMut(&[u8]) + Send) as *mut c_void;
+        // SAFETY: `ctx` points to `cb` on this stack frame, which outlives
+        // every callback: rtlsdr_read_async does not return before all its
+        // transfers have completed or been cancelled. The callback runs from
+        // libusb event handling, usually on this thread but possibly on
+        // another thread that drives libusb events at the same moment (a
+        // synchronous control transfer, such as a retune on the tuner
+        // thread), which is why the closure must be Send. libusb's event
+        // lock lets only one thread handle events at a time, so callbacks
+        // never run concurrently and the &mut is never aliased.
         let rc = unsafe { rtlsdr_read_async(self.dev, trampoline, ctx, buf_num, buf_len) };
         self.streaming.store(false, Ordering::Release);
         check("rtlsdr_read_async", rc)
@@ -258,10 +264,11 @@ extern "C" fn trampoline(buf: *mut c_uchar, len: u32, ctx: *mut c_void) {
     if buf.is_null() || ctx.is_null() {
         return;
     }
-    // SAFETY: ctx was created in read_async from `&mut &mut dyn FnMut` that
-    // is alive for the whole rtlsdr_read_async call, and the callback runs on
-    // that same thread, so this is the only live reference to it.
-    let cb = unsafe { &mut *(ctx as *mut &mut dyn FnMut(&[u8])) };
+    // SAFETY: ctx was created in read_async from a `&mut &mut (dyn FnMut +
+    // Send)` that lives until rtlsdr_read_async returns, which happens only
+    // after the last callback. Callbacks are serialised by libusb's event
+    // lock (see read_async), so this is the only live reference to it.
+    let cb = unsafe { &mut *(ctx as *mut &mut (dyn FnMut(&[u8]) + Send)) };
     // SAFETY: librtlsdr hands a buffer of exactly `len` bytes that stays
     // valid until the callback returns.
     let data = unsafe { std::slice::from_raw_parts(buf, len as usize) };

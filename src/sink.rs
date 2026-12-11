@@ -19,6 +19,7 @@ pub type Output = Box<dyn Write + Send>;
 
 const CHUNK: usize = 64 * 1024;
 const IDLE_WAIT: Duration = Duration::from_millis(10);
+const STOP_WAIT: Duration = Duration::from_secs(2);
 
 enum Cmd {
     Attach(Output),
@@ -121,13 +122,25 @@ impl Sink {
         (now - f64::from_bits(s.last_progress.load(Ordering::Relaxed))).max(0.0)
     }
 
-    /// Stops and joins the writer. The output must not be blocked forever:
-    /// stop the reading process first.
+    /// Stops and joins the writer. Outputs have write timeouts (rtl_tcp)
+    /// or lose their reader first (readsb), so this normally returns fast.
     pub fn stop(&self) {
+        self.stop_by(std::time::Instant::now() + STOP_WAIT);
+    }
+
+    /// Like [`Sink::stop`], but leaves the writer behind at `deadline`.
+    pub fn stop_by(&self, deadline: std::time::Instant) {
         self.shared.stop.store(true, Ordering::Release);
         let h = self.thread.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(h) = h {
             h.thread().unpark();
+            while !h.is_finished() {
+                if std::time::Instant::now() >= deadline {
+                    warn!("{} writer is blocked; leaving it behind", self.name);
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
             if h.join().is_err() {
                 warn!("{} writer thread panicked", self.name);
             }

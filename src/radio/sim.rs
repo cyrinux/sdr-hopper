@@ -36,6 +36,8 @@ pub struct SimOpts {
     pub modes_ms: f64,
     pub modes_amp: f64,
     pub seed: u32,
+    /// Seconds stop() blocks first, like a wedged USB device (tests).
+    pub stop_hang_s: f64,
     /// Slot log path; empty for none.
     pub log: String,
 }
@@ -54,6 +56,7 @@ impl Default for SimOpts {
             modes_ms: 50.0,
             modes_amp: 60.0,
             seed: 1,
+            stop_hang_s: 0.0,
             log: String::new(),
         }
     }
@@ -82,6 +85,7 @@ impl SimOpts {
                 "garbage_ms" if v >= 0.0 => o.garbage_ms = v,
                 "modes_ms" if v >= 1.0 => o.modes_ms = v,
                 "seed" => o.seed = v as u32,
+                "stop_hang_s" if v >= 0.0 => o.stop_hang_s = v,
                 "burst_ms" => {}
                 _ => anyhow::bail!("bad sim option '{k}'"),
             }
@@ -308,6 +312,7 @@ impl Radio for SimRadio {
     }
 
     fn stop(&self) {
+        sleep_s(self.o.stop_hang_s);
         if self.worker.stop() {
             let n = self.modes_sent_1090().unwrap_or(0);
             tracing::info!("sim: {n} Mode S frames sent while on 1090");
