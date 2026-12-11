@@ -93,8 +93,8 @@ static const ent k_global[] = {
 #define N_GLOBAL ((int)(sizeof k_global / sizeof k_global[0]))
 
 static const ent k_dev[] = {
-    {"period", "period", "{{ value_json.devices[%d].period_s }}", "s", "mdi:timer-sync"},
-    {"phase_sigma", "phase sigma", "{{ value_json.devices[%d].phase_sigma_ms }}", "ms",
+    {"period", "period", "{{ value_json.devices[%d].period_s | round(4) }}", "s", "mdi:timer-sync"},
+    {"phase_sigma", "phase sigma", "{{ value_json.devices[%d].phase_sigma_ms | round(1) }}", "ms",
      "mdi:sigma"},
     {"hit_rate", "hit rate", "{{ (value_json.devices[%d].hit_rate * 100) | round(1) }}", "%",
      "mdi:target"},
