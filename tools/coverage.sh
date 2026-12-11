@@ -9,6 +9,9 @@ MIN=${1:-80}
 CORE="acquire.rs learner.rs scheduler.rs state.rs router.rs router/ctl.rs fir.rs filler.rs clockslave.rs events.rs config.rs config_check.rs"
 
 # Run the tests once, then build every report from the same profile data.
+# Instrumented binaries write their profile at exit (seconds on a slow
+# runner): widen the wall-clock bounds of the daemon shutdown tests.
+export SDRH_TEST_TIME_SLACK=3
 cargo llvm-cov clean --workspace
 cargo llvm-cov --no-default-features --release --no-report
 cargo llvm-cov report --release --json --summary-only --output-path target/cov.json
