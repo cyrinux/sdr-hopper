@@ -43,7 +43,7 @@ target_include_directories(sdrh_core PUBLIC src)
 target_link_libraries(sdrh_core PUBLIC cjson m Threads::Threads)
 
 set(SDRH_IO_SOURCES
-  src/main.c)
+  src/main.c src/radio.c src/radio_sim.c src/radio_file.c src/bench.c src/record.c)
 add_executable(sdr-hopper ${SDRH_IO_SOURCES})
 target_link_libraries(sdr-hopper PRIVATE sdrh_core)
 
