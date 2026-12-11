@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2
+
+- First version with published add-on images (0.1.0 and 0.1.1 builds failed).
+- Health is checked by the image's Docker HEALTHCHECK instead of the
+  Supervisor watchdog key. No daemon change.
+
 ## 0.1.1
 
 - First version with published add-on images: the 0.1.0 image build failed.
