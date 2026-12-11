@@ -5,7 +5,14 @@
 #![forbid(unsafe_code)]
 
 pub mod band;
+pub mod clockslave;
 pub mod config;
 pub mod config_check;
 pub mod defaults;
+pub mod events;
+pub mod filler;
+pub mod fir;
+pub mod radio;
+pub mod router;
+pub mod simgen;
 pub mod time;
