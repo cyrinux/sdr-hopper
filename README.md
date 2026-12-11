@@ -1,5 +1,10 @@
 # sdr-hopper
 
+[![ci](https://github.com/cyrinux/sdr-hopper/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/cyrinux/sdr-hopper/actions/workflows/ci.yml)
+[![coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fcyrinux%2Fsdr-hopper%2Fbadges%2Fcoverage.json)](https://github.com/cyrinux/sdr-hopper/actions/workflows/ci.yml)
+[![release](https://img.shields.io/github/v/release/cyrinux/sdr-hopper?sort=semver)](https://github.com/cyrinux/sdr-hopper/releases)
+[![license](https://img.shields.io/github/license/cyrinux/sdr-hopper)](LICENSE)
+
 One RTL-SDR dongle, two receivers. [readsb](https://github.com/wiedehopf/readsb)
 decodes ADS-B on 1090 MHz about 95 % of the time, and
 [rtl_433](https://github.com/merbanan/rtl_433) receives a 433.92 MHz sensor
