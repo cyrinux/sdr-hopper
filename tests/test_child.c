@@ -46,8 +46,16 @@ TEST(default_signals_and_scrubbed_env)
     int st;
     waitpid(c.pid, &st, 0);
     c.pid = 0;
-    CHECK(strstr(out, "SigBlk:\t0000000000000000") != NULL);
-    CHECK(strstr(out, "SigIgn:\t0000000000000000") != NULL);
+    /* Only the signals the daemon itself blocks or ignores are checked: a
+     * build sandbox may start us with others ignored already. */
+    const unsigned long long ours =
+        (1ULL << (SIGTERM - 1)) | (1ULL << (SIGCHLD - 1)) | (1ULL << (SIGPIPE - 1));
+    const char *blk = strstr(out, "SigBlk:\t"), *ign = strstr(out, "SigIgn:\t");
+    CHECK(blk && ign);
+    if (blk && ign) {
+        CHECK((strtoull(blk + 8, NULL, 16) & ours) == 0);
+        CHECK((strtoull(ign + 8, NULL, 16) & ours) == 0);
+    }
     CHECK(strstr(out, "secret-token") == NULL);
     CHECK(strstr(out, "MQTT_PASSWORD=configured") != NULL);
     CHECK(strstr(out, "inherited") == NULL);
