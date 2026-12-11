@@ -3,6 +3,14 @@
 All notable changes are listed here. The format follows Keep a Changelog and
 the project uses semantic versioning.
 
+## [0.1.2] - 2026-12-11
+
+- Cargo.lock: the 0.1.1 bump left the rtlsdr-ffi workspace crate at 0.1.0,
+  so every `--locked` build (CI and the release image) failed; refreshed.
+- Add-on: dropped `boot` and `startup` (defaults) and the obsolete
+  `watchdog` key; the image's Docker HEALTHCHECK on /healthz takes over.
+- v0.1.1 published no images; use 0.1.2.
+
 ## [0.1.1] - 2026-12-11
 
 - Release workflow: the binary extraction step pulled `<version>-<arch>-<arch>`
