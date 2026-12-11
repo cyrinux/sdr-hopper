@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/logo.svg" alt="sdr-hopper: one antenna hopping between aircraft (1090 MHz) and a weather station (433 MHz)" width="420">
+</p>
+
 # sdr-hopper
 
 [![ci](https://github.com/cyrinux/sdr-hopper/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/cyrinux/sdr-hopper/actions/workflows/ci.yml)
