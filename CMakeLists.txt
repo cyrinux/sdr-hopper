@@ -1,0 +1,78 @@
+cmake_minimum_required(VERSION 3.16)
+project(sdr-hopper VERSION 0.1.0 LANGUAGES C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE RelWithDebInfo)
+endif()
+
+option(SDRH_WERROR "Treat warnings as errors" OFF)
+option(SDRH_COVERAGE "Build with gcov instrumentation" OFF)
+option(SDRH_SANITIZE "Build with ASan and UBSan" OFF)
+option(SDRH_WITH_RTLSDR "Build the librtlsdr radio backend" ON)
+option(SDRH_WITH_MOSQUITTO "Build the MQTT status client" ON)
+
+add_compile_definitions(_GNU_SOURCE)
+add_compile_options(-Wall -Wextra -Wshadow -Wstrict-prototypes)
+if(SDRH_WERROR)
+  add_compile_options(-Werror)
+endif()
+if(SDRH_COVERAGE)
+  add_compile_options(--coverage -O0)
+  add_link_options(--coverage)
+endif()
+if(SDRH_SANITIZE)
+  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+
+find_package(Threads REQUIRED)
+find_package(PkgConfig)
+
+add_library(cjson STATIC third_party/cjson/cJSON.c)
+target_include_directories(cjson PUBLIC third_party/cjson)
+target_compile_options(cjson PRIVATE -w)
+
+# Pure logic and DSP: no hardware, no child processes. Unit tested.
+add_library(sdrh_core STATIC
+  src/log.c src/config.c src/config_fields.c src/ring.c)
+target_include_directories(sdrh_core PUBLIC src)
+target_link_libraries(sdrh_core PUBLIC cjson m Threads::Threads)
+
+set(SDRH_IO_SOURCES
+  src/main.c)
+add_executable(sdr-hopper ${SDRH_IO_SOURCES})
+target_link_libraries(sdr-hopper PRIVATE sdrh_core)
+
+if(SDRH_WITH_RTLSDR AND PKG_CONFIG_FOUND)
+  pkg_check_modules(RTLSDR IMPORTED_TARGET librtlsdr)
+endif()
+if(RTLSDR_FOUND)
+  target_sources(sdr-hopper PRIVATE src/radio_rtlsdr.c)
+  target_compile_definitions(sdr-hopper PRIVATE HAVE_RTLSDR=1)
+  target_link_libraries(sdr-hopper PRIVATE PkgConfig::RTLSDR)
+else()
+  message(STATUS "librtlsdr not found: building without the rtlsdr backend")
+endif()
+
+if(SDRH_WITH_MOSQUITTO AND PKG_CONFIG_FOUND)
+  pkg_check_modules(MOSQ IMPORTED_TARGET libmosquitto)
+endif()
+if(MOSQ_FOUND)
+  target_compile_definitions(sdr-hopper PRIVATE HAVE_MOSQUITTO=1)
+  target_link_libraries(sdr-hopper PRIVATE PkgConfig::MOSQ)
+else()
+  message(STATUS "libmosquitto not found: building without MQTT status")
+endif()
+
+install(TARGETS sdr-hopper RUNTIME DESTINATION bin)
+
+enable_testing()
+foreach(t config ring)
+  add_executable(test_${t} tests/test_${t}.c)
+  target_link_libraries(test_${t} PRIVATE sdrh_core)
+  add_test(NAME ${t} COMMAND test_${t})
+endforeach()

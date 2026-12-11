@@ -1,0 +1,56 @@
+name: ci
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        cc: [gcc, clang]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends librtlsdr-dev libmosquitto-dev ninja-build clang
+      - name: Build
+        env:
+          CC: ${{ matrix.cc }}
+        run: |
+          cmake -S . -B build -G Ninja -DSDRH_WERROR=ON
+          cmake --build build
+      - name: Unit tests
+        run: ctest --test-dir build --output-on-failure
+
+  sanitize:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends librtlsdr-dev libmosquitto-dev ninja-build
+      - run: |
+          cmake -S . -B build -G Ninja -DSDRH_SANITIZE=ON -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+
+  coverage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
+      - run: |
+          cmake -S . -B build -G Ninja -DSDRH_COVERAGE=ON -DSDRH_WITH_RTLSDR=OFF -DSDRH_WITH_MOSQUITTO=OFF
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+          tools/coverage.sh build 80
+
+  format:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-format
+      - run: clang-format --dry-run --Werror src/*.c src/*.h tests/*.c tests/*.h
