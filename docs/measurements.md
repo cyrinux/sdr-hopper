@@ -99,8 +99,11 @@ Captures stay outside git (`captures/`, ignored).
 | `burst_ms` 400 | 150 | Measured 118.7 ms. |
 | `n_lost` floor 6 slots | 16 slots | The plan's own test row "12 consecutive misses then resume, reacquires without SEARCH" cannot pass with a floor of 6 once the hit rate is high. Tracking longer costs little (windows grow on their own) while SEARCH parks the radio on 433. |
 | B from 20 min live `rtl433_only` per variant | Offline decode of recordings | Same RF for every variant and half the ADS-B downtime. The live `rtl433_only` baseline is repeated in the acceptance run (M7). |
-| `sched.c` | `scheduler.c` | `sched.h` shadows the system header with `-Isrc`. |
-| Clock slaving in `sink_pipe.c` | `clockslave.c`, applied by the router | The router knows which buffers are padding, so corrections happen where they cost nothing. |
-| `sink_pipe.c`, `sink_rtltcp.c` | `sink.c` (writer thread) and `rtltcp.c` (server) | Both sinks are the same writer; only the descriptor differs. |
+| C11 + CMake (4.2) | Rust workspace (see the Rust note in 4.2) | Requested change of language; module names map one-to-one (`sched.c` → `scheduler.rs`). |
+| Clock slaving in `sink_pipe.c` | `clockslave.rs`, applied by the router | The router knows which buffers are padding, so corrections happen where they cost nothing. |
+| `sink_pipe.c`, `sink_rtltcp.c` | `sink.rs` (writer thread) and `rtltcp.rs` (server) | Both sinks are the same writer; only the output differs. |
+| libmosquitto, cJSON, poll loop | rumqttc, serde_json, 10 ms control loop with per-source threads | Pure-Rust crates, no extra C runtime libraries; the loop never blocks on I/O. |
+| HTTP on all interfaces | `http.bind` 127.0.0.1 by default; the add-on sets 0.0.0.0 on its internal network | Review finding: the status endpoint should not be exposed by default. |
+| Image runs as root | unprivileged user in the Docker image; the HA add-on stays root | The Supervisor maps `/data` and the USB node with root ownership. |
 | e2e: lock within 60 s, 120 s run | lock within 100 s (12 periods), 240 s run | Five hits at 30 % simulated misses take 57 s on average at an 8 s period, so 60 s fails about half the runs; the longer run gives enough slots after lock for the 0.95 ratio. |
 | Sim period 8 s with `period_min_s` 8 | e2e sets `period_min_s` 4 | rtl_433 delivers decodes on 68 ms block boundaries, so the observed period is 7.99 s, just under the bound. |
