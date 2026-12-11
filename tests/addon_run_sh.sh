@@ -27,7 +27,7 @@ case "\$url" in */services/mqtt) cp "$W/svc.json" "\$out";; */core/api/config) p
 STUB
 chmod +x "$W/bin/curl"
 PATH="$W/bin:$PATH" SUPERVISOR_TOKEN=t SDRH_OPTIONS="$W/options.json" SDRH_CONFIG="$W/cfg.json" \
-    SDRH_TMP="$W/tmp" SDRH_DRY_RUN=1 "$SH" "$HERE/ha-addon/sdr_hopper/run.sh"
+    SDRH_TMP="$W/tmp" SDRH_DRY_RUN=1 "$SH" "$HERE/sdr_hopper/run.sh"
 fail=0
 check() {
     if jq -e "$1" "$W/cfg.json" > /dev/null; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi
@@ -43,7 +43,7 @@ check '.http.bind == "0.0.0.0" and .state_file == "/data/state.json"'
 # under set -e) must still remove the token and the credentials.
 printf 'not json' > "$W/svc.json"
 if PATH="$W/bin:$PATH" SUPERVISOR_TOKEN=t SDRH_OPTIONS="$W/options.json" SDRH_CONFIG="$W/cfg2.json" \
-    SDRH_TMP="$W/tmp" SDRH_DRY_RUN=1 "$SH" "$HERE/ha-addon/sdr_hopper/run.sh" 2> /dev/null; then
+    SDRH_TMP="$W/tmp" SDRH_DRY_RUN=1 "$SH" "$HERE/sdr_hopper/run.sh" 2> /dev/null; then
     echo "FAIL bad service JSON accepted"; fail=1
 fi
 [ ! -e "$W/tmp/svc.json" ] && [ ! -e "$W/tmp/auth" ] \

@@ -3,6 +3,7 @@ version: "0.1.0"
 slug: sdr_hopper
 description: One RTL-SDR for ADS-B and a 433 MHz sensor, retuning only around predicted bursts
 url: https://github.com/cyrinux/sdr-hopper
+image: ghcr.io/cyrinux/sdr-hopper-{arch}
 arch:
   - aarch64
   - amd64

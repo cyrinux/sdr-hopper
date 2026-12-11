@@ -47,20 +47,25 @@ the defaults.
 
 ## Home Assistant add-on
 
-`ha-addon/sdr_hopper` is a local add-on that builds everything from source on
-the host:
+This repository is a Home Assistant add-on repository with prebuilt images
+for aarch64 and amd64:
+
+[![Add the repository to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fcyrinux%2Fsdr-hopper)
+
+Or add `https://github.com/cyrinux/sdr-hopper` under Settings > Add-ons >
+Add-on store > Repositories. Install **SDR Hopper**, set `track` to your
+sensor, stop any other add-on that opens the dongle, and start it. When
+`mqtt.host` is empty, MQTT comes from the Mosquitto add-on through the
+Supervisor. When `readsb.lat`/`lon` are empty, readsb uses the Home
+Assistant location. Feeders read Beast from port 30005 of the add-on's
+hostname (shown on its Info page, `<repository hash>-sdr-hopper`). See
+[sdr_hopper/DOCS.md](sdr_hopper/DOCS.md).
+
+To build the add-on from source on the host instead (development):
 
 ```sh
 tools/stage-addon.sh /tmp/sdr_hopper      # then copy /tmp/sdr_hopper to /addons/sdr_hopper
 ```
-
-Reload the add-on store, install **SDR Hopper**, set `track` to your sensor,
-stop any other add-on that opens the dongle, and start it. When `mqtt.host`
-is empty, MQTT comes from the Mosquitto add-on through the Supervisor. When
-`readsb.lat`/`lon` are empty, readsb uses the Home Assistant location.
-Feeders can read Beast from `local-sdr-hopper:30005`. For a feeder add-on
-whose dump1090 supports `--net-only` with a Beast import, see
-[ha-addon/sdr_hopper/DOCS.md](ha-addon/sdr_hopper/DOCS.md).
 
 ## Build and run
 

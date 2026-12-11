@@ -23,9 +23,12 @@ and the Home Assistant location for readsb when `readsb.lat`/`lon` are empty.
 
 ## Outputs
 
-- Beast on port 30005 of `local-sdr-hopper` for feeders (dump1090 `--net-only`
+- Beast on port 30005 of the add-on's hostname for feeders (dump1090 `--net-only`
   with a netcat import, PiAware, FR24, ...).
-- `http://local-sdr-hopper:8080/data/aircraft.json`, `/status`, `/healthz`.
+- `http://<hostname>:8080/data/aircraft.json`, `/status`, `/healthz`.
+
+The hostname is shown on the add-on's Info page: `<repository hash>-sdr-hopper`
+when installed from the repository, `local-sdr-hopper` for a local build.
 - rtl_433 events on `<mqtt_base>/events` exactly as the rtl_433 add-on.
 - Home Assistant device "SDR Hopper": mode, duty, period, hit rate, last
   decode age, and a select to force `adsb_only` or `rtl433_only`.

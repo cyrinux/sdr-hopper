@@ -63,6 +63,22 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=60s \
 ENTRYPOINT ["sdr-hopper"]
 CMD ["--config", "/etc/sdr-hopper/config.json"]
 
+# Home Assistant add-on image (ghcr.io/cyrinux/sdr-hopper-{arch}):
+# docker build --target addon -f docker/Dockerfile .
+# The Supervisor maps the dongle and /data with root ownership, so the add-on
+# runs as root; the decoders get a scrubbed environment from the daemon.
+FROM runtime AS addon
+ARG ADDON_DIR=sdr_hopper
+ARG BUILD_VERSION=dev
+ARG BUILD_ARCH=unknown
+LABEL io.hass.type="addon" io.hass.version="${BUILD_VERSION}" io.hass.arch="${BUILD_ARCH}" \
+      org.opencontainers.image.source="https://github.com/cyrinux/sdr-hopper" \
+      org.opencontainers.image.licenses="GPL-3.0-or-later"
+USER root
+COPY ${ADDON_DIR}/run.sh /run.sh
+ENTRYPOINT ["/bin/sh", "/run.sh"]
+CMD []
+
 # Test image for tests/e2e_sim.sh: docker build --target e2e -f docker/Dockerfile .
 FROM runtime AS e2e
 USER root

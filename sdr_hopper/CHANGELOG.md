@@ -1,0 +1,12 @@
+# Changelog
+
+## 0.1.0
+
+First release.
+
+- One RTL-SDR shared by readsb (ADS-B) and rtl_433, retuning to 433 MHz
+  only around the predicted bursts of the tracked sensors.
+- Beast output on port 30005, aircraft.json and status over HTTP.
+- MQTT from the Mosquitto add-on, Home Assistant discovery for the
+  hopper's own sensors, rtl_433 events on an unchanged topic base.
+- Prebuilt images for aarch64 and amd64.
