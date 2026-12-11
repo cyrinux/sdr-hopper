@@ -3,6 +3,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "log.h"
@@ -159,6 +160,16 @@ static int set_gain(const cJSON *v, const field *f, char *base, const char *sec,
     if (cJSON_IsString(v) && strcmp(v->valuestring, "max") == 0)
         return *dst = GAIN_MAX, 0;
     double d = 0;
+    cJSON tmp = {0};
+    if (cJSON_IsString(v)) {
+        /* Home Assistant add-on options carry gains as strings. */
+        char *end = NULL;
+        tmp.type = cJSON_Number;
+        tmp.valuedouble = strtod(v->valuestring, &end);
+        if (end == v->valuestring || *end != '\0')
+            tmp.type = cJSON_String;
+        v = &tmp;
+    }
     if (num_in_range(v, f, &d) != 0)
         return fail(err, errlen, sec, f->key, "must be \"auto\", \"max\" or dB in [0, 60]");
     *dst = (int)lround(d * 10.0);

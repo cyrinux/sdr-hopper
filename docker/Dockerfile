@@ -24,7 +24,8 @@ RUN git clone --depth 1 --branch ${RTL433_REF} https://github.com/merbanan/rtl_4
        -DENABLE_RTLSDR=ON -DENABLE_SOAPYSDR=OFF -DENABLE_OPENSSL=OFF -DBUILD_TESTING=OFF \
        -DCMAKE_INSTALL_PREFIX=/usr/local \
     && cmake --build rtl_433/build && cmake --install rtl_433/build
-COPY . /src/sdr-hopper
+ARG SRC=.
+COPY ${SRC} /src/sdr-hopper
 RUN cmake -S sdr-hopper -B sdr-hopper/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSDRH_WERROR=ON \
     && cmake --build sdr-hopper/build \
     && ctest --test-dir sdr-hopper/build --output-on-failure \

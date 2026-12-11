@@ -1,0 +1,24 @@
+configuration:
+  mode:
+    name: Mode
+    description: auto hops around predicted bursts; adsb_only and rtl433_only park the radio.
+  log_level:
+    name: Log level
+  radio:
+    name: Radio
+    description: Dongle index, ppm, gains ("auto", "max" or dB), bias tee, settle buffers, clock slip limit.
+  readsb:
+    name: readsb
+    description: ADS-B decoder. Beast output on beast_port, aircraft.json on port 8080. lat/lon default to the Home Assistant location.
+  rtl433:
+    name: rtl_433
+    description: Protocols, unit conversion, decimator gain and filler, MQTT base topic (empty = rtl_433 default).
+  mqtt:
+    name: MQTT
+    description: Leave host empty to use the Mosquitto add-on through the Supervisor.
+  track:
+    name: Tracked devices
+    description: rtl_433 model and id (as printed in its JSON), optional channel, burst length in ms.
+  learner:
+    name: Learner
+    description: Duty limits, window margins and decode latency.

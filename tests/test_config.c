@@ -154,6 +154,15 @@ TEST(errors)
     expect_error(longs, "too long");
 }
 
+TEST(gain_as_string)
+{
+    config c;
+    char err[256] = "";
+    CHECK_EQ(parse("{\"radio\":{\"gain_1090\":\"38.6\",\"gain_433\":\"auto\"}}", &c, err), 0);
+    CHECK_EQ(c.radio.gain_1090, 386);
+    CHECK_EQ(parse("{\"radio\":{\"gain_1090\":\"38x\"}}", &c, err), -1);
+}
+
 TEST(track_empty_ok_when_not_auto)
 {
     config c;
@@ -193,6 +202,7 @@ int main(void)
     RUN(full_document);
     RUN(full_document_valid);
     RUN(errors);
+    RUN(gain_as_string);
     RUN(track_empty_ok_when_not_auto);
     RUN(load_file);
     RUN(mode_names);

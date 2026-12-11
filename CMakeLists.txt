@@ -8,6 +8,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE RelWithDebInfo)
 endif()
+# -O2 rather than -O3: GCC 12 (Debian bookworm, aarch64) hits an internal
+# compiler error in the -O3 loop vectoriser on a test reduction.
+set(CMAKE_C_FLAGS_RELEASE "-O2 -DNDEBUG")
 
 option(SDRH_WERROR "Treat warnings as errors" OFF)
 option(SDRH_COVERAGE "Build with gcov instrumentation" OFF)

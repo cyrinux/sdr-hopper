@@ -1,0 +1,115 @@
+name: SDR Hopper
+version: "0.1.0"
+slug: sdr_hopper
+description: One RTL-SDR for ADS-B and a 433 MHz sensor, retuning only around predicted bursts
+url: https://github.com/cyrinux/sdr-hopper
+arch:
+  - aarch64
+  - amd64
+startup: application
+boot: auto
+init: false
+usb: true
+udev: true
+homeassistant_api: true
+services:
+  - mqtt:want
+ports:
+  30005/tcp: null
+  8080/tcp: null
+ports_description:
+  30005/tcp: Beast output (readsb)
+  8080/tcp: Status and aircraft.json
+watchdog: http://[HOST]:[PORT:8080]/healthz
+options:
+  mode: auto
+  log_level: info
+  radio:
+    device: 0
+    ppm: 0
+    gain_1090: max
+    gain_433: auto
+    bias_tee: false
+    settle_buffers: 2
+    clock_slip_ms: 250
+  readsb:
+    enabled: true
+    beast_port: 30005
+    extra_args: []
+  rtl433:
+    protocols:
+      - 215
+    convert: si
+    digital_gain: 3.0
+    filler: noise
+    mqtt_base: ""
+    extra_args: []
+  mqtt:
+    status_topic: sdr_hopper
+    discovery: true
+    discovery_prefix: homeassistant
+  track:
+    - model: Emax-W6
+      id: 1428
+      burst_ms: 150
+      required: true
+  learner:
+    max_433_duty: 0.1
+    min_1090_duty: 0.9
+    margin_min_s: 0.25
+    margin_max_s: 3.0
+    latency_ms: 100
+schema:
+  mode: list(auto|adsb_only|rtl433_only)
+  log_level: list(debug|info|warn|error)
+  radio:
+    device: int(0,31)
+    ppm: int(-500,500)
+    gain_1090: str
+    gain_433: str
+    bias_tee: bool
+    settle_buffers: int(1,64)
+    clock_slip_ms: int(20,5000)
+  readsb:
+    enabled: bool
+    beast_port: port
+    lat: float(-90,90)?
+    lon: float(-180,180)?
+    extra_args:
+      - str
+  rtl433:
+    protocols:
+      - int(1,9999)
+    convert: list(si|customary|native)
+    digital_gain: float(0.1,32)
+    filler: list(noise|silence)
+    mqtt_base: str?
+    extra_args:
+      - str
+  mqtt:
+    host: str?
+    port: port?
+    username: str?
+    password: password?
+    status_topic: str
+    discovery: bool
+    discovery_prefix: str
+  track:
+    - model: str
+      id: int
+      channel: int(0,255)?
+      burst_ms: int(10,5000)
+      required: bool
+  learner:
+    max_433_duty: float(0.001,1)
+    min_1090_duty: float(0,0.999)
+    margin_min_s: float(0.01,30)
+    margin_max_s: float(0.01,60)
+    latency_ms: int(0,5000)
+    period_min_s: float(1,3600)?
+    period_max_s: float(1,3600)?
+    acq_hits: int(3,16)?
+    acq_sigma_s: float(0.005,2)?
+    search_max_s: float(10,86400)?
+    search_retry_s: float(0,86400)?
+    verify_every_s: float(0,604800)?
