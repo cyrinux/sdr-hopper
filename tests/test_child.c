@@ -50,11 +50,11 @@ TEST(default_signals_and_scrubbed_env)
      * build sandbox may start us with others ignored already. */
     const unsigned long long ours =
         (1ULL << (SIGTERM - 1)) | (1ULL << (SIGCHLD - 1)) | (1ULL << (SIGPIPE - 1));
-    const char *blk = strstr(out, "SigBlk:\t"), *ign = strstr(out, "SigIgn:\t");
-    CHECK(blk && ign);
-    if (blk && ign) {
-        CHECK((strtoull(blk + 8, NULL, 16) & ours) == 0);
-        CHECK((strtoull(ign + 8, NULL, 16) & ours) == 0);
+    const char *sb = strstr(out, "SigBlk:\t"), *si = strstr(out, "SigIgn:\t");
+    CHECK(sb && si);
+    if (sb && si) {
+        CHECK((strtoull(sb + 8, NULL, 16) & ours) == 0);
+        CHECK((strtoull(si + 8, NULL, 16) & ours) == 0);
     }
     CHECK(strstr(out, "secret-token") == NULL);
     CHECK(strstr(out, "MQTT_PASSWORD=configured") != NULL);
