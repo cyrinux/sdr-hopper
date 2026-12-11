@@ -63,6 +63,8 @@ pub struct App {
     last_decode: Vec<Option<f64>>,
     n_lines: u64,
     other_events: u64,
+    /// Since when rtl_433 runs without an rtl_tcp connection.
+    r433_unattached_since: Option<f64>,
     started: f64,
     duty: VecDeque<(f64, RouterStats)>,
     published: Arc<Published>,
@@ -173,6 +175,7 @@ impl App {
             last_decode: vec![None; n],
             n_lines: 0,
             other_events: 0,
+            r433_unattached_since: None,
             started: now,
             duty: VecDeque::new(),
             published,

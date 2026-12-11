@@ -16,6 +16,11 @@ umask 077
 mkdir -p "$TMP"
 # Never leave the token or the MQTT credentials behind, whatever fails.
 trap 'rm -f "$TMP/auth" "$TMP/svc.json" "$TMP/loc.json"' EXIT
+# dash and busybox ash skip the EXIT trap on a fatal signal: turn those
+# into exits (add-on stopped during a Supervisor call).
+trap 'exit 143' TERM
+trap 'exit 130' INT
+trap 'exit 129' HUP
 jq -e 'type == "object"' "$OPT" > /dev/null || { log "$OPT is not a JSON object"; exit 1; }
 printf '{}' > "$TMP/svc.json"
 printf '{}' > "$TMP/loc.json"

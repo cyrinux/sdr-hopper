@@ -122,6 +122,9 @@ impl Radio for RtlRadio {
     }
 
     fn tune(&self, band: Band) -> anyhow::Result<()> {
+        // After the stream ended, no more control transfers: libusb could
+        // otherwise run a leftover bulk callback on this thread.
+        anyhow::ensure!(!self.stream_ended(), "rtlsdr stream ended");
         let (gain, f) = match band {
             Band::B433 => (self.cfg.gain_433, self.cfg.freq_433),
             Band::B1090 => (self.cfg.gain_1090, self.cfg.freq_1090),

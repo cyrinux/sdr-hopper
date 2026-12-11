@@ -65,6 +65,8 @@ pub struct Children {
 pub struct LineStats {
     pub lines: u64,
     pub other_events: u64,
+    /// rtl_tcp connections refused because they were not from rtl_433.
+    pub rtl_tcp_rejected: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]

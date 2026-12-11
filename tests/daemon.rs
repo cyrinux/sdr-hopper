@@ -263,3 +263,40 @@ fn sigterm_is_bounded_with_a_wedged_radio() {
         "state saved before the radio stop"
     );
 }
+
+/// Review LOW 1: an rtl_433 that runs without an rtl_tcp connection is
+/// restarted, and the server accepts the new process.
+#[test]
+fn an_unconnected_rtl_433_is_restarted_and_reaccepted() {
+    if Command::new("python3").arg("-V").output().is_err() {
+        eprintln!("python3 not found: skipped");
+        return;
+    }
+    let d = workdir("rearm");
+    let readsb = script(&d, "readsb", "exec cat > /dev/null");
+    let marker = d.join("first-run");
+    // First run: never connects. Later runs: connect and read.
+    let rtl433 = script(
+        &d,
+        "rtl_433",
+        &format!(
+            r#"if [ ! -e {m} ]; then : > {m}; exec sleep 1000; fi
+exec python3 -c '
+import socket, sys
+dev = sys.argv[sys.argv.index("-d") + 1].split(":")
+s = socket.create_connection((dev[1], int(dev[2])))
+while s.recv(65536):
+    pass
+' "$@""#,
+            m = marker.display()
+        ),
+    );
+    let cfg = mode_config(&d, "rtl433_only", &readsb, &rtl433);
+    let log = d.join("log");
+    let mut c = start(&cfg, "sim:period=8", &log);
+    let s = wait_log(&log, "rtl_tcp client connected", Duration::from_secs(25));
+    let (code, _) = sigterm_and_time(&mut c);
+    assert!(s.contains("no rtl_tcp connection"), "{s}");
+    assert!(s.contains("rtl_tcp client connected"), "{s}");
+    assert_eq!(code, Some(0), "{s}");
+}

@@ -29,6 +29,7 @@ const TICK_S: f64 = 0.010;
 const PUBLISH_EVERY_S: f64 = 1.0;
 /// readsb not reading its stdin for this long counts as hung.
 const SINK_STALL_S: f64 = 10.0;
+const RTL433_UNATTACHED_S: f64 = 15.0;
 /// Whole shutdown budget; the exit watchdog fires after it (SIGTERM to gone < 4 s).
 const SHUTDOWN_DEADLINE: Duration = Duration::from_millis(3500);
 const EXIT_GRACE: Duration = Duration::from_millis(300);
@@ -159,8 +160,25 @@ impl App {
             }
         }
         self.watch_readsb_stall(now);
+        self.watch_rtl433_detached(now);
         self.spawn_due(now);
         None
+    }
+
+    /// rtl_433 normally exits when its rtl_tcp connection drops (write
+    /// timeout, refused peer). If it lingers unconnected, restart it so the
+    /// server is armed again for the new process.
+    fn watch_rtl433_detached(&mut self, now: f64) {
+        if self.rtl433.pid().is_none() || self.sink_433.attached() {
+            self.r433_unattached_since = None;
+            return;
+        }
+        let since = *self.r433_unattached_since.get_or_insert(now);
+        if now - since > RTL433_UNATTACHED_S {
+            warn!("rtl_433 has had no rtl_tcp connection for {RTL433_UNATTACHED_S:.0} s, restarting it");
+            self.rtl433.kill_now();
+            self.r433_unattached_since = None;
+        }
     }
 
     fn watch_readsb_stall(&mut self, now: f64) {

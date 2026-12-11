@@ -241,7 +241,13 @@ struct Pending {
 fn overflow_loop(rx: &Receiver<TcpStream>, ctx: &Ctx, stop: &AtomicBool) {
     let mut pend: Vec<Pending> = Vec::new();
     while !stop.load(Ordering::Acquire) {
-        match rx.recv_timeout(OVERFLOW_POLL) {
+        // Idle: block (with a timeout for the stop flag) instead of polling.
+        let wait = if pend.is_empty() {
+            ACCEPT_POLL * 5
+        } else {
+            OVERFLOW_POLL
+        };
+        match rx.recv_timeout(wait) {
             Ok(s) => {
                 if s.set_nonblocking(true).is_ok() {
                     if pend.len() >= OVERFLOW_MAX {
@@ -302,7 +308,9 @@ fn overflow_step(p: &mut Pending, ctx: &Ctx) -> bool {
             text(503, "busy\n")
         };
         let mut out = head(&r, &ctx.cors).into_bytes();
-        out.extend_from_slice(&r.body);
+        if method != "HEAD" {
+            out.extend_from_slice(&r.body);
+        }
         let _ = p.s.write(&out); // a few dozen bytes: fits the socket buffer
         let _ = p.s.shutdown(std::net::Shutdown::Both);
         return true;

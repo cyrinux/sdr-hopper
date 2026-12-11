@@ -108,6 +108,7 @@ impl App {
             rtl_433: LineStats {
                 lines: self.n_lines,
                 other_events: self.other_events,
+                rtl_tcp_rejected: self.rtltcp.rejected(),
             },
         }
     }

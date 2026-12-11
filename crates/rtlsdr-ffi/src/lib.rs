@@ -236,9 +236,12 @@ impl Device {
         }
         let mut cb: &mut (dyn FnMut(&[u8]) + Send) = f;
         let ctx = &mut cb as *mut &mut (dyn FnMut(&[u8]) + Send) as *mut c_void;
-        // SAFETY: `ctx` points to `cb` on this stack frame, which outlives
-        // every callback: rtlsdr_read_async does not return before all its
-        // transfers have completed or been cancelled. The callback runs from
+        // SAFETY: `ctx` points to `cb` on this stack frame. On a normal
+        // cancel, rtlsdr_read_async does not return before all its transfers
+        // have completed or been cancelled, so `cb` outlives every callback.
+        // (After a fatal libusb event error librtlsdr frees the transfers
+        // itself and returns; the caller then treats the stream as ended
+        // and stops issuing control transfers.) The callback runs from
         // libusb event handling, usually on this thread but possibly on
         // another thread that drives libusb events at the same moment (a
         // synchronous control transfer, such as a retune on the tuner

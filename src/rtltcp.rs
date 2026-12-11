@@ -124,7 +124,10 @@ fn accept_loop(
     cmds: &Arc<AtomicU64>,
     sh: &Shared,
 ) {
-    let port = l.local_addr().map(|a| a.port()).unwrap_or(0);
+    let Ok(server) = l.local_addr() else {
+        warn!("rtl_tcp: listener has no address");
+        return;
+    };
     while !stop.load(Ordering::Acquire) {
         let pid = sh.expected.load(Ordering::Acquire);
         if pid == 0 {
@@ -133,9 +136,9 @@ fn accept_loop(
         }
         match l.accept() {
             Ok((s, peer)) => {
-                if !peer_is_pid(peer.port(), port, pid) {
+                if let Err(why) = peer_is_pid(peer, server, pid) {
                     sh.rejected.fetch_add(1, Ordering::Relaxed);
-                    warn!("rtl_tcp: refused a connection that is not from rtl_433");
+                    warn!("rtl_tcp: refused a connection from {peer}: {why}");
                     continue;
                 }
                 sh.expected.store(0, Ordering::Release); // one client per spawn
@@ -152,38 +155,74 @@ fn accept_loop(
     }
 }
 
-/// True when the loopback TCP socket with local port `peer_port`, connected
-/// to our `server_port`, is open in process `pid`. Found through
-/// /proc/net/tcp{,6} (socket inode) and /proc/<pid>/fd.
-pub fn peer_is_pid(peer_port: u16, server_port: u16, pid: u32) -> bool {
-    let Some(inode) = ["/proc/net/tcp", "/proc/net/tcp6"]
+/// Checks that the accepted connection `peer` -> `server` belongs to
+/// process `pid`: the ESTABLISHED socket with exactly that 4-tuple is looked
+/// up in /proc/net/tcp{,6} and its inode searched in /proc/<pid>/fd.
+/// Returns why the check failed.
+pub fn peer_is_pid(
+    peer: std::net::SocketAddr,
+    server: std::net::SocketAddr,
+    pid: u32,
+) -> Result<(), &'static str> {
+    let inode = ["/proc/net/tcp", "/proc/net/tcp6"]
         .iter()
         .filter_map(|f| std::fs::read_to_string(f).ok())
-        .find_map(|t| socket_inode(&t, peer_port, server_port))
-    else {
-        return false;
-    };
+        .find_map(|t| socket_inode(&t, peer, server))
+        .ok_or("no matching socket in /proc/net/tcp")?;
     let want = format!("socket:[{inode}]");
-    let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
-        return false;
-    };
+    let fds = std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .map_err(|_| "cannot read /proc/<rtl_433 pid>/fd")?;
     fds.filter_map(Result::ok)
         .filter_map(|e| std::fs::read_link(e.path()).ok())
         .any(|l| l.to_string_lossy() == want)
+        .then_some(())
+        .ok_or("socket not owned by rtl_433")
 }
 
-/// Inode of the socket bound to local port `lport` and connected to remote
-/// port `rport`, from the text of /proc/net/tcp.
-fn socket_inode(table: &str, lport: u16, rport: u16) -> Option<u64> {
-    let port_of = |addr: &str| {
-        addr.rsplit(':')
-            .next()
-            .and_then(|p| u16::from_str_radix(p, 16).ok())
+/// The /proc/net/tcp{,6} spellings of `a` ("0100007F:1F90", and the
+/// IPv4-mapped IPv6 form), uppercase hex in host (little-endian) order.
+fn proc_addrs(a: std::net::SocketAddr) -> Vec<String> {
+    let port = a.port();
+    let v4 = match a.ip() {
+        std::net::IpAddr::V4(v) => Some(v),
+        std::net::IpAddr::V6(v) => v.to_ipv4_mapped(),
     };
+    let mut out = Vec::new();
+    if let Some(v) = v4 {
+        let w = u32::from_le_bytes(v.octets());
+        out.push(format!("{w:08X}:{port:04X}"));
+        out.push(format!("0000000000000000FFFF0000{w:08X}:{port:04X}"));
+    }
+    if let std::net::IpAddr::V6(v) = a.ip() {
+        let o = v.octets();
+        let words: String = o
+            .chunks(4)
+            .map(|c| format!("{:08X}", u32::from_le_bytes([c[0], c[1], c[2], c[3]])))
+            .collect();
+        out.push(format!("{words}:{port:04X}"));
+    }
+    out
+}
+
+/// Inode of the ESTABLISHED socket whose local end is `local` and remote end
+/// `remote`, from the text of /proc/net/tcp{,6}. Entries without an inode
+/// (TIME_WAIT, orphans) are skipped.
+fn socket_inode(
+    table: &str,
+    local: std::net::SocketAddr,
+    remote: std::net::SocketAddr,
+) -> Option<u64> {
+    let (l, r) = (proc_addrs(local), proc_addrs(remote));
     table.lines().skip(1).find_map(|line| {
         let f: Vec<&str> = line.split_whitespace().collect();
-        let ok = f.len() > 9 && port_of(f[1]) == Some(lport) && port_of(f[2]) == Some(rport);
-        ok.then(|| f[9].parse().ok()).flatten()
+        if f.len() <= 9 || f[3] != "01" {
+            return None;
+        }
+        let hit = l.iter().any(|a| a.eq_ignore_ascii_case(f[1]))
+            && r.iter().any(|a| a.eq_ignore_ascii_case(f[2]));
+        hit.then(|| f[9].parse::<u64>().ok())
+            .flatten()
+            .filter(|&n| n != 0)
     })
 }
 
@@ -335,10 +374,34 @@ mod tests {
     }
 
     #[test]
-    fn inode_lookup_parses_proc_net_tcp() {
-        let t = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 0100007F:A1B2 0100007F:1F90 01 00000000:00000000 00:00000000 00000000  1000        0 424242 1 0000000000000000 20 4 30 10 -1\n";
-        assert_eq!(socket_inode(t, 0xA1B2, 0x1F90), Some(424242));
-        assert_eq!(socket_inode(t, 0x1F90, 0xA1B2), None);
+    fn inode_lookup_matches_the_full_4_tuple() {
+        let a = |s: &str| s.parse::<std::net::SocketAddr>().unwrap();
+        let hdr = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
+        let row = |l: &str, r: &str, st: &str, ino: u64| {
+            format!("   0: {l} {r} {st} 00000000:00000000 00:00000000 00000000  1000        0 {ino} 1 0 20 4 30 10 -1\n")
+        };
+        let (cl, sv) = (a("127.0.0.1:41394"), a("127.0.0.1:8080"));
+        // A spoofer on 127.0.0.2 with the same source port, listed first;
+        // a TIME_WAIT entry and an inode-less one must be skipped too.
+        let t = format!(
+            "{hdr}{}{}{}{}",
+            row("0200007F:A1B2", "0100007F:1F90", "01", 111),
+            row("0100007F:A1B2", "0100007F:1F90", "06", 222),
+            row("0100007F:A1B2", "0100007F:1F90", "01", 0),
+            row("0100007F:A1B2", "0100007F:1F90", "01", 424242),
+        );
+        assert_eq!(socket_inode(&t, cl, sv), Some(424242));
+        assert_eq!(socket_inode(&t, sv, cl), None);
+        let t6 = format!(
+            "{hdr}{}",
+            row(
+                "0000000000000000FFFF00000100007F:A1B2",
+                "0000000000000000FFFF00000100007F:1F90",
+                "01",
+                7
+            )
+        );
+        assert_eq!(socket_inode(&t6, cl, sv), Some(7));
     }
 
     /// Review H1 reproduction: a client that never reads fills the socket
@@ -347,6 +410,17 @@ mod tests {
     /// (with the old code it joined forever).
     #[test]
     fn a_client_that_stops_reading_cannot_block_close_and_stop() {
+        // Run in a thread so a regression fails instead of hanging.
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            stalled_client_body();
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(Duration::from_secs(15))
+            .expect("close/stop hung on a stalled client");
+    }
+
+    fn stalled_client_body() {
         let (mut p, c) = rtrb::RingBuffer::<u8>::new(1 << 20);
         let waker = OnceLock::new();
         let sink = Arc::new(Sink::start("t", c, &waker).unwrap());
