@@ -37,8 +37,7 @@ options:
     beast_port: 30005
     extra_args: []
   rtl433:
-    protocols:
-      - 215
+    protocols: []
     convert: si
     digital_gain: 3.0
     filler: noise
@@ -48,11 +47,7 @@ options:
     status_topic: sdr_hopper
     discovery: true
     discovery_prefix: homeassistant
-  track:
-    - model: Emax-W6
-      id: 1428
-      burst_ms: 150
-      required: true
+  track: []
   learner:
     max_433_duty: 0.1
     min_1090_duty: 0.9
@@ -96,7 +91,7 @@ schema:
     discovery_prefix: str
   track:
     - model: str
-      id: int
+      id: int?
       channel: int(0,255)?
       burst_ms: int(10,5000)
       required: bool

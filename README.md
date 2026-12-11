@@ -64,18 +64,25 @@ whose dump1090 supports `--net-only` with a Beast import, see
 
 ## Build and run
 
-Requirements: a C11 compiler, CMake, librtlsdr, and optionally libmosquitto.
+Requirements: Rust 1.85 or later and librtlsdr (rtl-sdr-blog or osmocom).
 Running it also needs readsb and rtl_433 in `PATH`.
 
 ```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build && ctest --test-dir build
-build/sdr-hopper --config config.json
+cargo test --release                       # unit, simulation and process tests
+cargo build --release                      # links librtlsdr (RTLSDR_LIB_DIR, RTLSDR_STATIC=1)
+target/release/sdr-hopper --config config.json
 ```
 
+`cargo build --no-default-features` builds without librtlsdr; only the
+`sim:` and `file:` radios are available then. `tools/coverage.sh 80` is the
+coverage gate CI runs (cargo-llvm-cov). `nix-shell` provides everything.
+
 Docker: `docker build -f docker/Dockerfile -t sdr-hopper .` builds
-rtl-sdr-blog, readsb, rtl_433 and sdr-hopper on Debian bookworm. Run it with
-`--device /dev/bus/usb` and a config mounted at `/etc/sdr-hopper/config.json`.
+rtl-sdr-blog, readsb, rtl_433 and sdr-hopper on Debian bookworm. It runs as
+an unprivileged user (`sdrh`, group `plugdev`) with a HEALTHCHECK on
+`/healthz`. Run it with `--device /dev/bus/usb/<bus>/<dev>` (plus
+`--group-add <gid>` if the node is not group plugdev) and a config mounted at
+`/etc/sdr-hopper/config.json`.
 
 Command line:
 
@@ -95,7 +102,7 @@ sdr-hopper --config <file> [--radio rtlsdr|sim:<opts>|file:<prefix>]
 ## Configuration
 
 JSON. Unknown keys and out-of-range values are rejected at start. Every key
-is optional; the defaults are in `src/defaults.h`.
+is optional; the defaults are in `src/defaults.rs`.
 
 ```json
 {
@@ -116,7 +123,7 @@ is optional; the defaults are in `src/defaults.h`.
                "latency_ms": 100, "max_433_duty": 0.10, "min_1090_duty": 0.90,
                "search_max_s": 600, "search_retry_s": 900,
                "verify_every_s": 21600, "state_max_age_s": 86400 },
-  "http":    { "port": 8080 },
+  "http":    { "port": 8080, "bind": "127.0.0.1", "cors_origin": "" },
   "state_file": "/data/state.json",
   "log_level": "info"
 }

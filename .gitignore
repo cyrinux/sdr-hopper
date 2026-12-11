@@ -1,4 +1,4 @@
-build*/
+/target/
 *.cu8
 *.uc8
 /captures/
@@ -6,6 +6,5 @@ build*/
 research/*.cu8
 research/tmp*/
 __pycache__/
-.cache/
-compile_commands.json
 coverage/
+lcov.info

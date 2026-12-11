@@ -11,7 +11,7 @@ const MAX_IN_FLIGHT: usize = 64;
 /// Spread of the decode latency around its nominal value.
 const LATENCY_JITTER_S: f64 = 0.01;
 
-/// The C test defaults: one required Emax-W6 sensor, id 1428.
+/// Test defaults: one required Emax-W6 sensor, id 1428.
 pub(crate) fn base_cfg() -> Config {
     let mut c = Config::default();
     c.track.push(TrackCfg {

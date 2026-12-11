@@ -1,5 +1,5 @@
-build*/
 .git/
+target/
 captures/
 fixtures/
 *.cu8

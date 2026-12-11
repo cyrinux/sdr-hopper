@@ -118,7 +118,7 @@ mod tests {
 
     #[test]
     fn real_lines() {
-        let emax = r#"{"time" : "2026-12-11 16:05:31", "model" : "Emax-W6", "id" : 1428, "channel" : 4, "battery_ok" : 1, "temperature_C" : 8.5, "humidity" : 77, "wind_avg_km_h" : 1.6, "mic" : "CHECKSUM"}"#;
+        let emax = r#"{"time" : "2024-01-01 12:00:00", "model" : "Emax-W6", "id" : 1428, "channel" : 4, "battery_ok" : 1, "temperature_C" : 8.5, "humidity" : 77, "wind_avg_km_h" : 1.6, "mic" : "CHECKSUM"}"#;
         let e = parse_event(emax).expect("emax line");
         assert_eq!(e.model, "Emax-W6");
         assert_eq!(e.id, Some(1428));

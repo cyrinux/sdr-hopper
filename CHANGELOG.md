@@ -19,6 +19,15 @@ First release.
 - Simulated radio, IQ recording and replay, retune bench.
 - Home Assistant local add-on that builds from source and takes MQTT
   from the Supervisor.
-- Docker image with rtl-sdr-blog, readsb and rtl_433 built from source;
-  CI with unit tests, sanitizers, an 80 % coverage gate and a simulated
-  end-to-end run.
+- Written in Rust: lock-free rings between the USB callback and writer
+  threads, `unsafe` confined to the librtlsdr binding crate.
+- Hardening: HTTP binds 127.0.0.1 by default (`http.bind`), no CORS unless
+  `http.cors_origin` is set, slow HTTP clients cannot stall the control
+  loop; decoders run with a default signal mask and a scrubbed environment;
+  SIGTERM stops everything within 4 s; dongle loss exits with status 2;
+  MQTT host and topic base are validated against rtl_433 option injection;
+  the saved state is bounds-checked on load.
+- Docker image with rtl-sdr-blog, readsb and rtl_433 built from pinned
+  releases, running unprivileged with a health check; CI with clippy,
+  rustfmt, tests on amd64 and arm64, an 80 % coverage gate on the core
+  modules and a simulated end-to-end run, actions pinned by commit.

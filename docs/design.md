@@ -12,15 +12,23 @@ rtl_433. The numbers that set the defaults are in
                             BLANK: padding → readsb;      filler → rtl_433
                             R433:  padding → readsb;      FIR ÷10 → rtl_433
  writer threads             ring → readsb stdin pipe, ring → rtl_tcp client socket
- main loop (poll)           signalfd, 10 ms timerfd, rtl_433 stdout (JSON decodes),
-                            child stderr, rtl_tcp listener, HTTP, MQTT override
+ control loop (10 ms)       rtl_433 decodes (line thread), child supervision,
+                            status snapshot for HTTP, MQTT override, signals
  tuner thread               blocking retune when the scheduler wants another band
 ```
 
-Source map: `router.c`, `clockslave.c`, `fir.c`, `filler.c` (data path);
-`sink.c`, `rtltcp.c`, `child.c` (decoders); `acquire.c`, `learner.c`,
-`scheduler.c`, `state.c` (prediction); `tuner.c`, `radio_*.c` (hardware and
-simulation); `app*.c`, `http.c`, `mqtt.c`, `status_json.c` (process).
+Source map (Rust): `router.rs`, `clockslave.rs`, `fir.rs`, `filler.rs` (data
+path); `sink.rs`, `rtltcp.rs`, `child.rs` (decoders); `acquire.rs`,
+`learner.rs`, `scheduler.rs`, `state.rs` (prediction); `tuner.rs`, `radio/`
+(hardware and simulation); `app/`, `http.rs`, `mqtt.rs`, `status.rs`
+(process). The only `unsafe` code is the librtlsdr binding in
+`crates/rtlsdr-ffi`; every other crate is `#![forbid(unsafe_code)]`.
+
+Threads: the USB callback runs on the reader thread librtlsdr calls back on;
+it pushes into lock-free SPSC rings (rtrb) and never allocates or blocks.
+Each sink has a writer thread, rtl_433 stdout has a line reader thread, HTTP
+requests are served on their own threads from a published snapshot, and the
+control loop ticks every 10 ms. There is no async runtime.
 
 ## 2. Data path details
 

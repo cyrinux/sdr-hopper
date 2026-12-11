@@ -18,7 +18,10 @@ git -C "$root" archive HEAD -- . ":(exclude)ha-addon" | tar -x -C "$out/src"
     cat <<'DOCKER'
 
 # Home Assistant add-on stage (local build from source).
+# The Supervisor maps the dongle and /data with root ownership, so the add-on
+# stays root; the decoders get a scrubbed environment from the daemon.
 FROM runtime AS addon
+USER root
 COPY run.sh /run.sh
 ENTRYPOINT ["/bin/sh", "/run.sh"]
 CMD []

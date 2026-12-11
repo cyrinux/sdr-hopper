@@ -1,33 +1,21 @@
 #!/bin/sh
-# Line coverage gate for the core modules.
-# Usage: tools/coverage.sh <build-dir> [min-percent] [file...]
-# The build must be configured with -DSDRH_COVERAGE=ON and ctest must have run.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Line-coverage gate on the core modules (learner, scheduler, router, DSP).
+# Usage: tools/coverage.sh [min-percent]   (needs cargo-llvm-cov)
 set -eu
-build=${1:?build dir}
-min=${2:-80}
-shift 2 2>/dev/null || shift $#
-files=${*:-"learner.c acquire.c scheduler.c fir.c filler.c router.c clockslave.c ring.c events.c config.c config_fields.c state.c"}
-objdir="$build/CMakeFiles/sdrh_core.dir/src"
-fail=0
-for f in $files; do
-    gcda="$objdir/$f.gcda"
-    if [ ! -f "$gcda" ]; then
-        echo "MISSING $f (no coverage data)"
-        fail=1
-        continue
-    fi
-    pct=$(cd "$objdir" && gcov -n -o . "$f.gcda" 2>/dev/null |
-        awk -v want="$f" '
-            /^File / { cur = $2; gsub(/\047/, "", cur); n = split(cur, p, "/"); cur = p[n] }
-            /^Lines executed:/ && cur == want { sub(/Lines executed:/, ""); sub(/%.*/, ""); print; exit }')
-    if [ -z "$pct" ]; then
-        echo "MISSING $f (gcov gave no line count)"
-        fail=1
-    elif awk -v p="$pct" -v m="$min" 'BEGIN { exit !(p + 0 < m + 0) }'; then
-        echo "LOW     $f $pct%"
-        fail=1
-    else
-        echo "ok      $f $pct%"
-    fi
-done
-exit $fail
+MIN=${1:-80}
+CORE="acquire.rs learner.rs scheduler.rs state.rs router.rs router/ctl.rs fir.rs filler.rs clockslave.rs events.rs config.rs config_check.rs"
+cargo llvm-cov --no-default-features --release --json --summary-only --output-path target/cov.json
+python3 - "$MIN" $CORE <<'PY'
+import json, sys
+mn = float(sys.argv[1]); core = sys.argv[2:]
+files = json.load(open("target/cov.json"))["data"][0]["files"]
+pct = {f["filename"].split("/src/", 1)[-1]: f["summary"]["lines"]["percent"] for f in files}
+bad = 0
+for c in core:
+    p = pct.get(c)
+    ok = p is not None and p >= mn
+    bad += not ok
+    print(f"{'ok  ' if ok else 'FAIL'}  {c:20s} {p if p is not None else 0:6.2f}%")
+sys.exit(1 if bad else 0)
+PY
