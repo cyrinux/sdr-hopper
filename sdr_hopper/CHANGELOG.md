@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- First version with published add-on images: the 0.1.0 image build failed.
+- No behaviour change in the daemon.
+
 ## 0.1.0
 
 First release.

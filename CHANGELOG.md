@@ -3,6 +3,15 @@
 All notable changes are listed here. The format follows Keep a Changelog and
 the project uses semantic versioning.
 
+## [0.1.1] - 2026-12-11
+
+- Release workflow: the binary extraction step pulled `<version>-<arch>-<arch>`
+  and failed, which cancelled the other architecture; fixed, and the matrix no
+  longer fails fast.
+- Image tags: `latest` now carries the architecture suffix, so the amd64 and
+  arm64 jobs no longer overwrite each other.
+- v0.1.0 published no add-on images; use 0.1.1.
+
 ## [0.1.0] - 2026-12-11
 
 First release.
