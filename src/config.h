@@ -95,14 +95,18 @@ typedef struct {
     int n_track;
     track_cfg track[MAX_TRACK];
     learner_cfg learner;
-    int http_port; /* 0 disables */
+    int http_port;           /* 0 disables */
+    char http_bind[64];      /* IP address; default loopback */
+    char http_cors[CFG_STR]; /* Access-Control-Allow-Origin value, empty = none */
     char state_file[CFG_PATH];
     run_mode mode;
     int log_level;
 } config;
 
-/* Fills every field with its default (one tracked Emax-W6, id 1428). */
+/* Fills every field with its default (no tracked device, default protocols). */
 void config_defaults(config *out);
+/* Defaults of one track[] entry (any id, required). */
+void config_default_track(track_cfg *t);
 
 /* Parses JSON text over the defaults. Returns 0, or -1 with a message in err. */
 int config_parse(const char *json, config *out, char *err, size_t errlen);

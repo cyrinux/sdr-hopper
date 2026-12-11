@@ -78,9 +78,12 @@ endif()
 install(TARGETS sdr-hopper RUNTIME DESTINATION bin)
 
 enable_testing()
-foreach(t config ring fir filler router clockslave sink events simgen learner sched state status)
+foreach(t config ring fir filler router clockslave sink events simgen learner sched state status child)
   add_executable(test_${t} tests/test_${t}.c)
   target_link_libraries(test_${t} PRIVATE sdrh_core)
   add_test(NAME ${t} COMMAND test_${t})
 endforeach()
 set_tests_properties(sched PROPERTIES TIMEOUT 900)
+add_test(NAME daemon_lifecycle
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/daemon_lifecycle.sh $<TARGET_FILE:sdr-hopper>)
+set_tests_properties(daemon_lifecycle PROPERTIES TIMEOUT 120)

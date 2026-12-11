@@ -96,6 +96,7 @@
 #define CHILD_BACKOFF_MAX_S 30
 #define CHILD_MAX_FAILS 10
 #define CHILD_STABLE_S 60.0
+#define CHILD_STOP_GRACE_S 2.0
 
 /* ---- status ---- */
 #define DEF_HTTP_PORT 8080
@@ -108,6 +109,7 @@
 
 /* ---- string limits ---- */
 #define CFG_STR 128
+#define DEF_HTTP_BIND "127.0.0.1"
 #define CFG_PATH 256
 #define CFG_MAX_EXTRA 16
 #define CFG_MAX_PROTOCOLS 32

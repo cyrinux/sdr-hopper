@@ -56,7 +56,7 @@ static void on_message(struct mosquitto *mosq, void *ud, const struct mosquitto_
         memcpy(v, msg->payload, (size_t)msg->payloadlen);
     int mode = run_mode_parse(v);
     if (mode < 0)
-        LOGW("mqtt: ignoring unknown mode '%s'", v);
+        LOGW("mqtt: ignoring an unknown mode override (%d bytes)", msg->payloadlen);
     else
         atomic_store(&m->override, mode);
 }

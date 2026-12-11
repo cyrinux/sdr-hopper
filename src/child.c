@@ -89,6 +89,18 @@ static void close_fd(int *fd)
     *fd = -1;
 }
 
+/* Variables never passed to decoders: Supervisor credentials, and MQTT
+ * credentials that would shadow the ones set in c->env. */
+static bool env_scrubbed(const char *kv)
+{
+    static const char *const drop[] = {
+        "SUPERVISOR_TOKEN=", "HASSIO_TOKEN=", "MQTT_USERNAME=", "MQTT_PASSWORD="};
+    for (size_t i = 0; i < sizeof drop / sizeof drop[0]; i++)
+        if (strncmp(kv, drop[i], strlen(drop[i])) == 0)
+            return true;
+    return false;
+}
+
 static char **build_env(const child *c)
 {
     size_t n = 0;
@@ -99,7 +111,8 @@ static char **build_env(const child *c)
         return NULL;
     size_t k = 0;
     for (size_t i = 0; i < n; i++)
-        envp[k++] = environ[i];
+        if (!env_scrubbed(environ[i]))
+            envp[k++] = environ[i];
     for (int i = 0; i < c->envc; i++)
         envp[k++] = c->env[i];
     return envp;
@@ -131,7 +144,24 @@ static int spawn_with(child *c, int p[3][2], char **envp)
     else
         posix_spawn_file_actions_adddup2(&fa, p[2][1], 1);
     posix_spawn_file_actions_adddup2(&fa, p[2][1], 2);
-    int rc = posix_spawnp(&c->pid, c->argv[0], &fa, NULL, c->argv, envp);
+    /* The daemon blocks TERM/INT/HUP/CHLD and ignores PIPE; children must
+     * start with an empty mask and default dispositions. */
+    posix_spawnattr_t at;
+    if (posix_spawnattr_init(&at) != 0) {
+        posix_spawn_file_actions_destroy(&fa);
+        return -1;
+    }
+    sigset_t none, dfl;
+    sigemptyset(&none);
+    sigemptyset(&dfl);
+    const int sigs[] = {SIGPIPE, SIGTERM, SIGINT, SIGHUP, SIGCHLD, SIGQUIT, SIGUSR1, SIGUSR2};
+    for (size_t i = 0; i < sizeof sigs / sizeof sigs[0]; i++)
+        sigaddset(&dfl, sigs[i]);
+    posix_spawnattr_setsigmask(&at, &none);
+    posix_spawnattr_setsigdefault(&at, &dfl);
+    posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
+    int rc = posix_spawnp(&c->pid, c->argv[0], &fa, &at, c->argv, envp);
+    posix_spawnattr_destroy(&at);
     posix_spawn_file_actions_destroy(&fa);
     if (rc != 0) {
         c->pid = 0;
@@ -211,25 +241,40 @@ int child_pump_stderr(child *c)
     return -1;
 }
 
+void child_stop_all(child *const *cs, int n, double grace_s)
+{
+    int status = 0;
+    for (int i = 0; i < n; i++) {
+        close_fd(&cs[i]->stdin_fd);
+        if (cs[i]->pid > 0)
+            kill(cs[i]->pid, SIGTERM);
+    }
+    double deadline = mono_now() + grace_s;
+    for (;;) {
+        int alive = 0;
+        for (int i = 0; i < n; i++) {
+            if (cs[i]->pid > 0 && waitpid(cs[i]->pid, &status, WNOHANG) == cs[i]->pid)
+                cs[i]->pid = 0;
+            alive += cs[i]->pid > 0;
+        }
+        if (!alive || mono_now() >= deadline)
+            break;
+        sleep_s(0.02);
+    }
+    for (int i = 0; i < n; i++) {
+        if (cs[i]->pid > 0) {
+            LOGW("%s ignored SIGTERM, killing it", cs[i]->name);
+            kill(cs[i]->pid, SIGKILL);
+            waitpid(cs[i]->pid, &status, 0);
+            cs[i]->pid = 0;
+        }
+        close_fd(&cs[i]->stdout_fd);
+        close_fd(&cs[i]->stderr_fd);
+    }
+}
+
 void child_stop(child *c)
 {
-    if (c->pid <= 0)
-        return;
-    close_fd(&c->stdin_fd);
-    kill(c->pid, SIGTERM);
-    int status = 0;
-    for (int i = 0; i < 40; i++) {
-        if (waitpid(c->pid, &status, WNOHANG) == c->pid) {
-            c->pid = 0;
-            break;
-        }
-        sleep_s(0.05);
-    }
-    if (c->pid > 0) {
-        kill(c->pid, SIGKILL);
-        waitpid(c->pid, &status, 0);
-        c->pid = 0;
-    }
-    close_fd(&c->stdout_fd);
-    close_fd(&c->stderr_fd);
+    child *one[] = {c};
+    child_stop_all(one, 1, CHILD_STOP_GRACE_S);
 }

@@ -4,6 +4,7 @@
 #define SDR_HOPPER_APP_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "child.h"
 #include "config.h"
@@ -38,7 +39,10 @@ typedef struct {
     http_server http;
     mqtt_client *mqtt;
     int sig_fd, timer_fd;
-    double started, next_status, next_save;
+    double started, next_status, next_save, next_http;
+    uint64_t last_seq;      /* router buffer count at last_seq_change */
+    double last_seq_change; /* mono time the stream last advanced */
+    bool radio_started, tuner_started;
     duty_sample duty[DUTY_SAMPLES];
     int duty_n, duty_next;
     double last_decode[MAX_TRACK];
@@ -65,6 +69,8 @@ void app_duty_sample(app *a, double now);
 status_snapshot app_snapshot(app *a, double now);
 char *app_status_json(void *ctx);
 bool app_healthy(void *ctx);
-void app_save_state(app *a);
+void app_save_state(app *a, bool durable);
+/* Seconds since the radio last delivered a buffer (updated by app_healthy). */
+double app_stream_idle(app *a, double now);
 
 #endif

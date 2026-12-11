@@ -3,13 +3,14 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "test_cfg.h"
 #include "t.h"
 #include "world.h"
 
 static config base_cfg(void)
 {
     config c;
-    config_defaults(&c);
+    test_defaults(&c);
     return c;
 }
 

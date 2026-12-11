@@ -13,7 +13,8 @@ rtl_433. The numbers that set the defaults are in
                             R433:  padding → readsb;      FIR ÷10 → rtl_433
  writer threads             ring → readsb stdin pipe, ring → rtl_tcp client socket
  main loop (poll)           signalfd, 10 ms timerfd, rtl_433 stdout (JSON decodes),
-                            child stderr, rtl_tcp listener, HTTP, MQTT override
+                            child stderr, rtl_tcp listener, MQTT override
+ HTTP thread                serves the snapshot the main loop publishes every 1 s
  tuner thread               blocking retune when the scheduler wants another band
 ```
 

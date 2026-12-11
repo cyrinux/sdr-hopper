@@ -23,7 +23,7 @@ printf 'listener %s 127.0.0.1\nallow_anonymous true\n' "$MQ_PORT" > "$W/mosq.con
 cat > "$W/cfg.json" <<JSON
 {"mode":"auto","readsb":{"json_dir":"$W/json","beast_port":31006},
  "mqtt":{"host":"127.0.0.1","port":$MQ_PORT},
- "rtl433":{"mqtt_base":"rtl_433/e2e"},
+ "rtl433":{"mqtt_base":"rtl_433/e2e","protocols":[215]},
  "track":[{"model":"Emax-W6","id":1428,"burst_ms":110}],
  "learner":{"period_min_s":4},
  "http":{"port":$HTTP_PORT},"state_file":"$W/state.json"}

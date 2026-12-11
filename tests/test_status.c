@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "test_cfg.h"
 #include "cJSON.h"
 #include "http.h"
 #include "status_json.h"
@@ -42,7 +43,7 @@ TEST(status_json_shape)
 TEST(discovery_documents)
 {
     config c;
-    config_defaults(&c);
+    test_defaults(&c);
     int n = discovery_count(c.n_track);
     CHECK_EQ(n, 12);
     char topic[256];

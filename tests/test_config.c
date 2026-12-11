@@ -16,20 +16,19 @@ TEST(defaults_are_valid)
 {
     config c;
     char err[256] = "";
-    CHECK_EQ(parse("{}", &c, err), 0);
+    CHECK_EQ(parse("{}", &c, err), -1); /* auto mode needs a track entry */
+    CHECK(strstr(err, "mode auto needs") != NULL);
+    CHECK_EQ(parse("{\"mode\":\"adsb_only\"}", &c, err), 0);
+    config_defaults(&c);
     CHECK_EQ(c.radio.freq_1090, 1090000000u);
     CHECK_EQ(c.radio.freq_433, 433920000u);
     CHECK_EQ(c.radio.gain_1090, GAIN_MAX);
     CHECK_EQ(c.radio.gain_433, GAIN_AUTO);
     CHECK_EQ(c.radio.settle_buffers, 2);
-    CHECK_EQ(c.n_track, 1);
-    CHECK(strcmp(c.track[0].model, "Emax-W6") == 0);
-    CHECK_EQ(c.track[0].id, 1428);
-    CHECK_EQ(c.track[0].burst_ms, 150);
-    CHECK(c.track[0].required);
-    CHECK(!c.track[0].has_channel);
-    CHECK_EQ(c.rtl433.n_protocols, 1);
-    CHECK_EQ(c.rtl433.protocols[0], 215);
+    CHECK_EQ(c.n_track, 0);
+    CHECK_EQ(c.rtl433.n_protocols, 0);
+    CHECK(strcmp(c.http_bind, "127.0.0.1") == 0);
+    CHECK(c.http_cors[0] == '\0');
     CHECK_NEAR(c.rtl433.digital_gain, 3.0, 1e-12);
     CHECK_EQ(c.mode, MODE_AUTO);
     CHECK(!c.readsb.has_position);
@@ -148,6 +147,14 @@ TEST(errors)
     expect_error("{\"learner\":{\"margin_min_s\":5,\"margin_max_s\":1}}", "margin_min_s");
     expect_error("{\"readsb\":{\"lat\":48}}", "both be set");
     expect_error("{\"http\":{\"port\":70000}}", "http.port");
+    expect_error("{\"http\":{\"bind\":\"localhost\"}}", "http.bind");
+    expect_error("{\"mqtt\":{\"host\":\"b,retain=1\"}}", "mqtt.host");
+    expect_error("{\"mqtt\":{\"host\":\"b x\"}}", "mqtt.host");
+    expect_error("{\"rtl433\":{\"mqtt_base\":\"a,devices=x\"}}", "rtl433.mqtt_base");
+    expect_error("{\"rtl433\":{\"mqtt_base\":\"a/#\"}}", "rtl433.mqtt_base");
+    expect_error("{\"mqtt\":{\"status_topic\":\"a//b\"}}", "mqtt.status_topic");
+    expect_error("{\"mqtt\":{\"discovery_prefix\":\"ha/+\"}}", "mqtt.discovery_prefix");
+    expect_error("{\"mqtt\":{\"password\":\"a\\nb\"}}", "control characters");
     char longs[400] = "{\"mqtt\":{\"host\":\"";
     memset(longs + strlen(longs), 'a', 200);
     strcat(longs, "\"}}");
@@ -158,7 +165,10 @@ TEST(gain_as_string)
 {
     config c;
     char err[256] = "";
-    CHECK_EQ(parse("{\"radio\":{\"gain_1090\":\"38.6\",\"gain_433\":\"auto\"}}", &c, err), 0);
+    CHECK_EQ(
+        parse("{\"mode\":\"adsb_only\",\"radio\":{\"gain_1090\":\"38.6\",\"gain_433\":\"auto\"}}",
+              &c, err),
+        0);
     CHECK_EQ(c.radio.gain_1090, 386);
     CHECK_EQ(parse("{\"radio\":{\"gain_1090\":\"38x\"}}", &c, err), -1);
 }

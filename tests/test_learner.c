@@ -2,13 +2,14 @@
 #include <math.h>
 #include <string.h>
 
+#include "test_cfg.h"
 #include "scheduler.h"
 #include "t.h"
 
 static learner_cfg lcfg(void)
 {
     config c;
-    config_defaults(&c);
+    test_defaults(&c);
     return c.learner;
 }
 
@@ -170,7 +171,7 @@ TEST(restore_ages)
 TEST(duty_cap_shrinks_margins)
 {
     config c;
-    config_defaults(&c);
+    test_defaults(&c);
     c.learner.max_433_duty = 0.05;
     c.track[0].burst_ms = 400;
     sched s = sched_init(&c, 0);
@@ -190,7 +191,7 @@ TEST(duty_cap_shrinks_margins)
 TEST(want_follows_windows_and_merges)
 {
     config c;
-    config_defaults(&c);
+    test_defaults(&c);
     c.n_track = 2;
     c.track[0].burst_ms = 400;
     c.track[1] = c.track[0];

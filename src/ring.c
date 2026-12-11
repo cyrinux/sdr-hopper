@@ -20,7 +20,12 @@ int ring_init(ring *r, size_t cap)
     atomic_init(&r->tail, 0);
     atomic_init(&r->dropped_writes, 0);
     atomic_init(&r->waiting, false);
-    if (pthread_mutex_init(&r->mu, NULL) != 0 || pthread_cond_init(&r->cv, NULL) != 0) {
+    pthread_condattr_t ca;
+    pthread_condattr_init(&ca);
+    pthread_condattr_setclock(&ca, CLOCK_MONOTONIC); /* immune to wall-clock steps */
+    int cv_rc = pthread_cond_init(&r->cv, &ca);
+    pthread_condattr_destroy(&ca);
+    if (pthread_mutex_init(&r->mu, NULL) != 0 || cv_rc != 0) {
         free(r->buf);
         r->buf = NULL;
         return -1;
@@ -92,7 +97,7 @@ bool ring_put(ring *r, const uint8_t *data, size_t n)
 static void wait_data(ring *r, int timeout_ms)
 {
     struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
+    clock_gettime(CLOCK_MONOTONIC, &ts);
     ts.tv_sec += timeout_ms / 1000;
     ts.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
     if (ts.tv_nsec >= 1000000000L) {

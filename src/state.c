@@ -109,6 +109,18 @@ static bool num(const cJSON *o, const char *k, double *out)
     return true;
 }
 
+/* Bounds on a decoded device; anything else is dropped (the device then
+ * starts in SEARCH). */
+static bool dev_sane(const saved_dev *d, double id, double ch)
+{
+    const double c00 = d->C[0][0], c01 = d->C[0][1], c11 = d->C[1][1];
+    bool cov_ok = isfinite(c00) && isfinite(c01) && isfinite(c11) && c00 >= 0 && c11 >= 0 &&
+                  c00 < 1e4 && c11 < 1.0 && c01 * c01 <= c00 * c11 * (1 + 1e-9) + 1e-300;
+    return cov_ok && id >= -1 && id <= 1e15 && (!d->has_channel || (ch >= 0 && ch <= 255)) &&
+           d->P >= 0 && d->P <= 86400 && (!d->tracking || d->P > 0) && d->sm >= 0 && d->sm < 60 &&
+           d->hit_rate >= 0 && d->hit_rate <= 1;
+}
+
 static bool dev_from_json(const cJSON *o, saved_dev *d)
 {
     memset(d, 0, sizeof *d);
@@ -120,9 +132,9 @@ static bool dev_from_json(const cJSON *o, saved_dev *d)
         !num(o, "sm", &d->sm) || !num(o, "hit_rate", &d->hit_rate) || cJSON_GetArraySize(C) != 3)
         return false;
     strcpy(d->model, model->valuestring);
-    d->id = (long long)id;
+    d->id = (id >= -1 && id <= 1e15) ? (long long)id : -1;
     d->has_channel = num(o, "channel", &ch);
-    d->channel = (int)ch;
+    d->channel = (ch >= 0 && ch <= 255) ? (int)ch : -1;
     d->tracking = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o, "tracking"));
     double c[3];
     for (int i = 0; i < 3; i++) {
@@ -134,7 +146,7 @@ static bool dev_from_json(const cJSON *o, saved_dev *d)
     d->C[0][0] = c[0];
     d->C[0][1] = d->C[1][0] = c[1];
     d->C[1][1] = c[2];
-    return true;
+    return dev_sane(d, id, ch);
 }
 
 int state_decode(const char *json, saved_state *out)
@@ -147,15 +159,19 @@ int state_decode(const char *json, saved_state *out)
     if (num(root, "version", &ver) && ver == STATE_VERSION &&
         num(root, "saved_unix", &out->saved_unix) && cJSON_IsArray(arr)) {
         rc = 0;
-        for (const cJSON *e = arr->child; e && out->n < MAX_TRACK; e = e->next)
-            if (dev_from_json(e, &out->dev[out->n]))
+        for (const cJSON *e = arr->child; e && out->n < MAX_TRACK; e = e->next) {
+            saved_dev *d = &out->dev[out->n];
+            /* The saved phase must be the next arrival after the save time. */
+            if (dev_from_json(e, d) &&
+                (!d->tracking || fabs(d->phi_unix - out->saved_unix) <= d->P + 60.0))
                 out->n++;
+        }
     }
     cJSON_Delete(root);
     return rc;
 }
 
-int state_save(const char *path, const saved_state *st)
+int state_save(const char *path, const saved_state *st, bool durable)
 {
     char tmp[CFG_PATH + 8];
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
@@ -164,7 +180,7 @@ int state_save(const char *path, const saved_state *st)
     int rc = -1;
     if (f) {
         bool ok = fputs(txt, f) >= 0;
-        ok &= fflush(f) == 0 && fsync(fileno(f)) == 0;
+        ok &= fflush(f) == 0 && (!durable || fsync(fileno(f)) == 0);
         ok &= fclose(f) == 0;
         rc = ok && rename(tmp, path) == 0 ? 0 : -1;
     }

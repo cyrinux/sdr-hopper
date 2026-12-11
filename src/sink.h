@@ -20,6 +20,7 @@ typedef struct {
     int fd;      /* guarded by mu; -1 when detached */
     int in_use;  /* fd the writer is using right now, or -1 */
     int retired; /* detached while in use: the writer closes it */
+    bool failed; /* write error: fd shut down, closed by the owner thread */
     _Atomic bool flush;
     _Atomic bool stop;
     _Atomic uint64_t bytes_written;

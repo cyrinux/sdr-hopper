@@ -52,6 +52,9 @@ int child_pump_stderr(child *c);
 
 /* SIGTERM, wait up to 2 s, then SIGKILL; reaps. */
 void child_stop(child *c);
+/* Closes stdin and sends SIGTERM to all at once, waits up to grace_s in
+ * total, then SIGKILLs the rest. */
+void child_stop_all(child *const *cs, int n, double grace_s);
 
 /* Backoff in seconds after n failures in a row (1, 2, 4 ... 30). */
 double child_backoff(int fails_in_row);

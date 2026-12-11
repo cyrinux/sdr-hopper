@@ -103,4 +103,7 @@ Captures stay outside git (`captures/`, ignored).
 | Clock slaving in `sink_pipe.c` | `clockslave.c`, applied by the router | The router knows which buffers are padding, so corrections happen where they cost nothing. |
 | `sink_pipe.c`, `sink_rtltcp.c` | `sink.c` (writer thread) and `rtltcp.c` (server) | Both sinks are the same writer; only the descriptor differs. |
 | e2e: lock within 60 s, 120 s run | lock within 100 s (12 periods), 240 s run | Five hits at 30 % simulated misses take 57 s on average at an 8 s period, so 60 s fails about half the runs; the longer run gives enough slots after lock for the 0.95 ratio. |
+| HTTP served from the poll loop on all interfaces | own thread serving a published snapshot; `http.bind` 127.0.0.1 by default, the add-on sets 0.0.0.0 on its internal network | Review: a slow client stalled the 10 ms tick by up to 6 s; the status page should not be exposed by default. |
+| Docker image as root | unprivileged `sdrh` user and a HEALTHCHECK; the HA add-on stays root | The Supervisor maps `/data` and the USB node with root ownership. |
+| Default track Emax-W6 | no default track; `auto` needs one | Generic defaults for a public project. |
 | Sim period 8 s with `period_min_s` 8 | e2e sets `period_min_s` 4 | rtl_433 delivers decodes on 68 ms block boundaries, so the observed period is 7.99 s, just under the bound. |

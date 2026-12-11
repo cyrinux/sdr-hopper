@@ -74,8 +74,11 @@ build/sdr-hopper --config config.json
 ```
 
 Docker: `docker build -f docker/Dockerfile -t sdr-hopper .` builds
-rtl-sdr-blog, readsb, rtl_433 and sdr-hopper on Debian bookworm. Run it with
-`--device /dev/bus/usb` and a config mounted at `/etc/sdr-hopper/config.json`.
+rtl-sdr-blog, readsb, rtl_433 and sdr-hopper on Debian bookworm. It runs as
+an unprivileged user (`sdrh`, group `plugdev`) with a HEALTHCHECK on
+`/healthz`. Run it with `--device /dev/bus/usb/<bus>/<dev>` (plus
+`--group-add <gid>` if the node is not group plugdev), a config mounted at
+`/etc/sdr-hopper/config.json`, and `state_file` under `/var/lib/sdr-hopper`.
 
 Command line:
 
@@ -90,7 +93,9 @@ sdr-hopper --config <file> [--radio rtlsdr|sim:<opts>|file:<prefix>]
 - `--bench-retune 200` measures retune time and settling on your dongle.
 - `--record 1090:10s,433:65s --out cap` records raw IQ plus a JSON sidecar.
 
-`SIGHUP` saves the state, and `SIGTERM` stops cleanly.
+`SIGHUP` saves the state, and `SIGTERM` stops everything within 4 s. If the
+dongle stops delivering samples (unplugged, USB error) the daemon exits with
+status 2 so its supervisor restarts it.
 
 ## Configuration
 
@@ -116,7 +121,7 @@ is optional; the defaults are in `src/defaults.h`.
                "latency_ms": 100, "max_433_duty": 0.10, "min_1090_duty": 0.90,
                "search_max_s": 600, "search_retry_s": 900,
                "verify_every_s": 21600, "state_max_age_s": 86400 },
-  "http":    { "port": 8080 },
+  "http":    { "port": 8080, "bind": "127.0.0.1", "cors_origin": "" },
   "state_file": "/data/state.json",
   "log_level": "info"
 }
@@ -133,7 +138,13 @@ is optional; the defaults are in `src/defaults.h`.
 | `track[]` | `model` and `id` exactly as rtl_433 prints them in JSON. `channel` is optional, and `burst_ms` is the burst length. A sensor with `required: false` does not hold the radio in search. |
 | `learner.latency_ms` | Time from the end of a burst to its decode reaching the daemon. |
 | `learner.max_433_duty`, `min_1090_duty` | Caps on time away from ADS-B. Margins shrink to fit. |
-| `mqtt.host` | Empty disables the daemon's own MQTT client and rtl_433's MQTT output. |
+| `mqtt.host` | Empty disables the daemon's own MQTT client and rtl_433's MQTT output. Commas, spaces, quotes and `=` are rejected (they would inject rtl_433 options). |
+| `rtl433.protocols` | rtl_433 `-R` numbers. Empty uses rtl_433's default decoders. |
+| `http.bind` | Address of the status server. Defaults to loopback; the add-on uses its internal network. |
+| `http.cors_origin` | Value of `Access-Control-Allow-Origin`, or empty for none. |
+
+There is no built-in tracked sensor: `auto` mode refuses to start until
+`track` has an entry.
 
 MQTT credentials go to rtl_433 through its environment, never its command
 line.

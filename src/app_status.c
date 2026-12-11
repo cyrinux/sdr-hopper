@@ -104,27 +104,29 @@ char *app_status_json(void *ctx)
     return status_to_json(&s);
 }
 
+double app_stream_idle(app *a, double now)
+{
+    uint64_t seq = router_seq(&a->rt);
+    if (seq != a->last_seq || a->last_seq_change == 0) {
+        a->last_seq = seq;
+        a->last_seq_change = now;
+    }
+    return now - a->last_seq_change;
+}
+
 bool app_healthy(void *ctx)
 {
     app *a = ctx;
-    static uint64_t last_seq;
-    static double last_change;
-    double now = mono_now();
-    uint64_t seq = router_seq(&a->rt);
-    if (seq != last_seq) {
-        last_seq = seq;
-        last_change = now;
-    }
-    bool streaming = now - last_change < HEALTH_STALL_S;
+    bool streaming = app_stream_idle(a, mono_now()) < HEALTH_STALL_S;
     bool children = a->rtl433.pid > 0 && (!a->cfg.readsb.enabled || a->readsb.pid > 0);
     return streaming && children;
 }
 
-void app_save_state(app *a)
+void app_save_state(app *a, bool durable)
 {
     if (!a->cfg.state_file[0])
         return;
     saved_state st = state_capture(&a->sch, &a->cfg, mono_now(), wall_now());
-    if (state_save(a->cfg.state_file, &st) == 0)
+    if (state_save(a->cfg.state_file, &st, durable) == 0)
         LOGD("state saved (%d devices)", st.n);
 }

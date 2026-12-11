@@ -8,7 +8,7 @@ ARG READSB_REF=v3.16.22
 ARG RTL433_REF=25.12
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential cmake ninja-build pkg-config git ca-certificates \
-      libusb-1.0-0-dev libzstd-dev zlib1g-dev libmosquitto-dev \
+      libusb-1.0-0-dev libzstd-dev zlib1g-dev libmosquitto-dev procps \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 RUN git clone --depth 1 --branch ${RTLSDR_REF} https://github.com/rtlsdrblog/rtl-sdr-blog.git rtl-sdr \
@@ -44,20 +44,32 @@ RUN mkdir -p /out/licenses/rtl-sdr /out/licenses/readsb /out/licenses/rtl_433 /o
 FROM ${DEBIAN} AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \
       libusb-1.0-0 libzstd1 zlib1g libmosquitto1 ca-certificates curl jq \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin sdrh \
+    && usermod -aG plugdev sdrh \
+    && mkdir -p /run/readsb /var/lib/sdr-hopper \
+    && chown sdrh:sdrh /run/readsb /var/lib/sdr-hopper
 COPY --from=build /usr/local/lib/ /usr/local/lib/
 COPY --from=build /usr/local/bin/ /usr/local/bin/
 COPY --from=build /out/licenses/ /usr/share/licenses/
 COPY --from=build /out/SOURCES /usr/share/licenses/SOURCES
 RUN ldconfig && sdr-hopper --version && readsb --version && rtl_433 -V
+# Needs read/write access to the dongle's /dev/bus/usb node: pass it with
+# --device and, if its group is not plugdev, --group-add <gid>. Keep the
+# state file under /var/lib/sdr-hopper ("state_file" in the config).
+USER sdrh
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s \
+    CMD curl -fsS http://127.0.0.1:8080/healthz || exit 1
 ENTRYPOINT ["sdr-hopper"]
 CMD ["--config", "/etc/sdr-hopper/config.json"]
 
 # Test image for tests/e2e_sim.sh: docker build --target e2e -f docker/Dockerfile .
 FROM runtime AS e2e
+USER root
 RUN apt-get update && apt-get install -y --no-install-recommends mosquitto mosquitto-clients python3 \
     && rm -rf /var/lib/apt/lists/*
 COPY tests/e2e_sim.sh /usr/local/bin/e2e_sim.sh
+USER sdrh
 ENTRYPOINT ["/usr/local/bin/e2e_sim.sh"]
 CMD []
 

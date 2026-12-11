@@ -15,7 +15,7 @@ jobs:
         cc: [gcc, clang]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Dependencies
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends librtlsdr-dev libmosquitto-dev ninja-build clang
       - name: Build
@@ -30,7 +30,7 @@ jobs:
   sanitize:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends librtlsdr-dev libmosquitto-dev ninja-build
       - run: |
           cmake -S . -B build -G Ninja -DSDRH_SANITIZE=ON -DCMAKE_BUILD_TYPE=Debug
@@ -40,7 +40,7 @@ jobs:
   coverage:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
       - run: |
           cmake -S . -B build -G Ninja -DSDRH_COVERAGE=ON -DSDRH_WITH_RTLSDR=OFF -DSDRH_WITH_MOSQUITTO=OFF
@@ -51,15 +51,23 @@ jobs:
   format:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-format
       - run: clang-format --dry-run --Werror src/*.c src/*.h tests/*.c tests/*.h
 
   e2e-sim:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build test image
         run: docker build --target e2e -t sdr-hopper:e2e -f docker/Dockerfile .
       - name: Simulated end-to-end run
         run: docker run --rm sdr-hopper:e2e
+
+  addon-run-sh:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dash jq
+      - name: run.sh with hostile option values
+        run: tests/addon_run_sh.sh

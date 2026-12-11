@@ -313,8 +313,13 @@ static const field k_top[] = {
 
 static int apply_http(const cJSON *v, config *c, char *err, size_t errlen)
 {
-    static const field k_http[] = {{"port", F_INT, 0, 0, 65535, 0, 0}, {0}};
-    return apply_object(v, k_http, &c->http_port, "http", err, errlen);
+    static const field k_http[] = {
+        {"port", F_INT, offsetof(config, http_port), 0, 65535, 0, 0},
+        {"bind", F_STR, offsetof(config, http_bind), 1, 0, sizeof(((config *)0)->http_bind), 0},
+        {"cors_origin", F_STR, offsetof(config, http_cors), 0, 0, CFG_STR, 0},
+        {0},
+    };
+    return apply_object(v, k_http, c, "http", err, errlen);
 }
 
 int config_apply_root(const cJSON *root, config *c, char *err, size_t errlen)

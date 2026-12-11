@@ -23,9 +23,11 @@ typedef enum {
     FD_ERR_READSB,
     FD_ERR_RTL433,
     FD_TCP_LISTEN,
-    FD_TCP_CLIENT,
-    FD_HTTP
+    FD_TCP_CLIENT
 } fd_kind;
+
+#define STREAM_STALL_S 5.0 /* no USB buffer for this long: the dongle is gone */
+#define HTTP_EVERY_S 1.0
 
 static void on_line(const char *line, void *ctx)
 {
@@ -98,7 +100,7 @@ static void on_signal(app *a, double now)
         if (si.ssi_signo == SIGCHLD)
             reap(a, now);
         else if (si.ssi_signo == SIGHUP)
-            app_save_state(a);
+            app_save_state(a, false);
         else {
             LOGI("signal %u: stopping", si.ssi_signo);
             a->stop = true;
@@ -120,6 +122,27 @@ static void publish_status(app *a)
     char *json = app_status_json(a);
     mqtt_publish_status(a->mqtt, json);
     free(json);
+}
+
+static void publish_http(app *a)
+{
+    if (!a->http.running)
+        return;
+    char *json = app_status_json(a);
+    http_publish(&a->http, json, app_healthy(a));
+    free(json);
+}
+
+/* A radio that stops delivering buffers (unplugged, USB error, end of a
+ * replayed file) ends the process with status 2 so a supervisor restarts it. */
+static void check_stream(app *a, double now)
+{
+    double idle = app_stream_idle(a, now);
+    if (idle >= STREAM_STALL_S && !a->stop) {
+        LOGE("radio stream ended: no buffer for %.1f s, exiting", idle);
+        a->stop = true;
+        a->exit_code = 2;
+    }
 }
 
 static void on_tick(app *a, double now)
@@ -144,10 +167,14 @@ static void on_tick(app *a, double now)
         a->next_status = now + STATUS_EVERY_S;
     }
     if (now >= a->next_save) {
-        app_save_state(a);
+        app_save_state(a, false);
         a->next_save = now + STATE_SAVE_EVERY_S;
     }
-    http_reap(&a->http, now);
+    if (now >= a->next_http) {
+        publish_http(a);
+        a->next_http = now + HTTP_EVERY_S;
+    }
+    check_stream(a, now);
 }
 
 static void add(struct pollfd *p, fd_kind *k, int *n, int fd, fd_kind kind)
@@ -167,18 +194,16 @@ static int collect(app *a, struct pollfd *p, fd_kind *k)
     add(p, k, &n, a->readsb.stderr_fd, FD_ERR_READSB);
     add(p, k, &n, a->rtl433.stderr_fd, FD_ERR_RTL433);
     add(p, k, &n, a->tcp.listen_fd, FD_TCP_LISTEN);
-    if (a->tcp.client_fd >= 0 && !sink_attached(&a->s433))
-        a->tcp.client_fd = -1; /* the writer dropped it */
+    if (a->tcp.client_fd >= 0 && !sink_attached(&a->s433)) {
+        sink_detach(&a->s433); /* the writer failed on it; close it here */
+        a->tcp.client_fd = -1;
+    }
     add(p, k, &n, a->tcp.client_fd, FD_TCP_CLIENT);
-    int h = http_poll_fds(&a->http, p + n, MAX_PFD - n);
-    for (int i = 0; i < h; i++)
-        k[n + i] = FD_HTTP;
-    return n + h;
+    return n;
 }
 
-static void dispatch(app *a, int fd, fd_kind kind, double now)
+static void dispatch(app *a, fd_kind kind, double now)
 {
-    http_handlers hh = {app_status_json, app_healthy, a};
     switch (kind) {
     case FD_SIG: on_signal(a, now); break;
     case FD_TIMER: on_tick(a, now); break;
@@ -187,7 +212,6 @@ static void dispatch(app *a, int fd, fd_kind kind, double now)
     case FD_ERR_RTL433: child_pump_stderr(&a->rtl433); break;
     case FD_TCP_LISTEN: rtltcp_accept(&a->tcp); break;
     case FD_TCP_CLIENT: rtltcp_read(&a->tcp); break;
-    case FD_HTTP: http_on_ready(&a->http, fd, &hh, now); break;
     }
 }
 
@@ -204,7 +228,7 @@ int app_run(app *a)
         double now = mono_now();
         for (int i = 0; i < n && !a->stop; i++)
             if (p[i].revents & (POLLIN | POLLHUP | POLLERR))
-                dispatch(a, p[i].fd, k[i], now);
+                dispatch(a, k[i], now);
     }
     return a->exit_code;
 }

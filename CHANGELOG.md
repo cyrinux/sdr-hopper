@@ -19,6 +19,15 @@ First release.
 - Simulated radio, IQ recording and replay, retune bench.
 - Home Assistant local add-on that builds from source and takes MQTT
   from the Supervisor.
+- Hardening: the status server runs on its own thread, binds 127.0.0.1 by
+  default (`http.bind`) and sends no CORS header unless `http.cors_origin`
+  is set; decoders start with a default signal mask and without Supervisor
+  or inherited MQTT credentials; SIGTERM stops everything within 4 s; a
+  lost dongle exits with status 2; MQTT host and topic prefixes are
+  validated against rtl_433 option injection; the saved state is
+  bounds-checked; the add-on entry point keeps JSON out of `echo`.
+- Generic defaults: no tracked sensor and rtl_433's default decoders.
 - Docker image with rtl-sdr-blog, readsb and rtl_433 built from source;
-  CI with unit tests, sanitizers, an 80 % coverage gate and a simulated
-  end-to-end run.
+  running unprivileged with a health check. CI with unit and process tests,
+  sanitizers, an 80 % coverage gate, a simulated end-to-end run and a
+  run.sh test; actions pinned by commit.

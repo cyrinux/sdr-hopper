@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include <string.h>
 
+#include "test_cfg.h"
 #include "events.h"
 #include "t.h"
 
@@ -8,7 +9,7 @@ TEST(real_lines)
 {
     rtl_event e;
     const char *emax =
-        "{\"time\" : \"2026-12-11 16:05:31\", \"model\" : \"Emax-W6\", \"id\" : 1428, "
+        "{\"time\" : \"2024-01-01 12:00:00\", \"model\" : \"Emax-W6\", \"id\" : 1428, "
         "\"channel\" : 4, \"battery_ok\" : 1, \"temperature_C\" : 8.5, "
         "\"humidity\" : 77, \"wind_avg_km_h\" : 1.6, \"mic\" : \"CHECKSUM\"}";
     CHECK_EQ(event_parse(emax, &e), 0);
@@ -37,7 +38,7 @@ TEST(malformed)
 TEST(matching)
 {
     config c;
-    config_defaults(&c);
+    test_defaults(&c);
     c.n_track = 3;
     c.track[1] = c.track[0];
     strcpy(c.track[1].model, "Acurite-Tower");

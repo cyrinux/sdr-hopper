@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "test_cfg.h"
 #include "router.h"
 #include "t.h"
 
@@ -16,7 +17,7 @@ typedef struct {
 
 static void rig_init(rig *g, size_t cap_a, size_t cap_b)
 {
-    config_defaults(&g->cfg);
+    test_defaults(&g->cfg);
     ring_init(&g->a, cap_a);
     ring_init(&g->b, cap_b);
     router_init(&g->r, &g->cfg, &g->a, &g->b);
@@ -151,7 +152,7 @@ TEST(clock_reset_inserts_padding)
 TEST(disabled_readsb)
 {
     config c;
-    config_defaults(&c);
+    test_defaults(&c);
     ring b;
     ring_init(&b, 1 << 20);
     router r;

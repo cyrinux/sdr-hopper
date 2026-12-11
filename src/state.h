@@ -36,7 +36,8 @@ sched state_apply(sched s, const saved_state *st, const config *c, double mono, 
 char *state_encode(const saved_state *st);
 int state_decode(const char *json, saved_state *out);
 
-int state_save(const char *path, const saved_state *st);
+/* Atomic replace; fsync only when durable (shutdown), never in the loop. */
+int state_save(const char *path, const saved_state *st, bool durable);
 int state_load(const char *path, saved_state *out);
 
 #endif

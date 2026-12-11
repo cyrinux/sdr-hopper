@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* librtlsdr backend. Uses only API common to osmocom rtl-sdr and rtl-sdr-blog. */
 #include <pthread.h>
+#include <stdatomic.h>
 #include <rtl-sdr.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,12 +9,14 @@
 
 #include "log.h"
 #include "radio.h"
+#include "timeutil.h"
 
 typedef struct {
     rtlsdr_dev_t *dev;
     radio_cfg cfg;
     pthread_t thread;
     int running;
+    _Atomic int reader_done;
     radio_cb cb;
     void *ctx;
     int gains[64];
@@ -34,6 +37,7 @@ static void *reader(void *p)
     if (rc != 0)
         LOGE("rtlsdr_read_async returned %d", rc);
     LOGI("rtlsdr reader thread exits");
+    atomic_store(&im->reader_done, 1);
     return NULL;
 }
 
@@ -89,6 +93,7 @@ static int rtl_start(radio *r, radio_cb cb, void *ctx)
     im->ctx = ctx;
     if (rtlsdr_reset_buffer(im->dev) != 0)
         LOGW("rtlsdr_reset_buffer failed");
+    atomic_store(&im->reader_done, 0);
     if (pthread_create(&im->thread, NULL, reader, im) != 0)
         return LOGE("cannot start rtlsdr reader thread"), -1;
     im->running = 1;
@@ -100,8 +105,18 @@ static void rtl_stop(radio *r)
     rtl_impl *im = r->impl;
     if (!im->running)
         return;
-    rtlsdr_cancel_async(im->dev);
-    pthread_join(im->thread, NULL);
+    /* cancel_async is ignored until read_async has started streaming, so
+     * repeat it until the reader is gone (stop right after start). */
+    for (int i = 0; i < 300 && !atomic_load(&im->reader_done); i++) {
+        rtlsdr_cancel_async(im->dev);
+        sleep_s(0.01);
+    }
+    if (!atomic_load(&im->reader_done)) {
+        LOGE("rtlsdr reader did not stop; leaving it behind");
+        pthread_detach(im->thread);
+    } else {
+        pthread_join(im->thread, NULL);
+    }
     im->running = 0;
 }
 

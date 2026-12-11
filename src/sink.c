@@ -20,7 +20,7 @@ static int claim_fd(sink *s)
         close(s->retired);
         s->retired = -1;
     }
-    s->in_use = s->fd;
+    s->in_use = s->failed ? -1 : s->fd;
     pthread_mutex_unlock(&s->mu);
     return s->in_use;
 }
@@ -34,8 +34,11 @@ static void release_fd(sink *s, int fd, bool failed)
         close(fd);
         s->retired = -1;
     } else if (failed && s->fd == fd) {
-        close(fd);
-        s->fd = -1;
+        /* The control thread still holds this number (rtl_tcp client,
+         * readsb stdin): never close it here, or it could be reused under
+         * its feet. Shut it down and let sink_detach close it. */
+        shutdown(fd, SHUT_RDWR);
+        s->failed = true;
     }
     pthread_mutex_unlock(&s->mu);
 }
@@ -125,6 +128,7 @@ static void retire_locked(sink *s)
         close(s->fd);
     }
     s->fd = -1;
+    s->failed = false;
 }
 
 void sink_attach(sink *s, int fd)
@@ -132,6 +136,7 @@ void sink_attach(sink *s, int fd)
     pthread_mutex_lock(&s->mu);
     retire_locked(s);
     s->fd = fd;
+    s->failed = false;
     atomic_store(&s->flush, true);
     pthread_mutex_unlock(&s->mu);
 }
@@ -146,7 +151,7 @@ void sink_detach(sink *s)
 bool sink_attached(sink *s)
 {
     pthread_mutex_lock(&s->mu);
-    bool a = s->fd >= 0;
+    bool a = s->fd >= 0 && !s->failed;
     pthread_mutex_unlock(&s->mu);
     return a;
 }

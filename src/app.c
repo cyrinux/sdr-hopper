@@ -153,7 +153,11 @@ static int setup_radio(app *a, const char *spec)
         return LOGE("radio: initial tuning failed"), -1;
     if (radio_start(a->radio, on_usb, a) != 0)
         return LOGE("radio: cannot start streaming"), -1;
-    return tuner_start(&a->tun, a->radio, &a->rt, a->cfg.radio.settle_buffers, first);
+    a->radio_started = true;
+    if (tuner_start(&a->tun, a->radio, &a->rt, a->cfg.radio.settle_buffers, first) != 0)
+        return LOGE("cannot start the tuner thread"), -1;
+    a->tuner_started = true;
+    return 0;
 }
 
 static void restore_state(app *a, double now)
@@ -168,7 +172,7 @@ int app_init(app *a, const config *c, const char *radio_spec)
     memset(a, 0, sizeof *a);
     a->cfg = *c;
     a->sig_fd = a->timer_fd = -1;
-    a->http.listen_fd = -1;
+    a->http.listen_fd = a->http.wake[0] = a->http.wake[1] = -1;
     double now = mono_now();
     a->started = now;
     for (int i = 0; i < MAX_TRACK; i++)
@@ -178,8 +182,9 @@ int app_init(app *a, const config *c, const char *radio_spec)
     a->last_mode = a->sch.mode;
     if (setup_fds(a) != 0 || setup_pipeline(a) != 0 || setup_radio(a, radio_spec) != 0)
         return -1;
-    if (c->http_port > 0)
-        http_listen(&a->http, c->http_port, c->readsb.json_dir);
+    if (c->http_port > 0 &&
+        http_start(&a->http, c->http_bind, c->http_port, c->readsb.json_dir, c->http_cors) != 0)
+        return -1;
     a->mqtt = mqtt_start(c);
     a->next_status = now + 1.0;
     a->next_save = now + STATE_SAVE_EVERY_S;
@@ -190,23 +195,26 @@ int app_init(app *a, const config *c, const char *radio_spec)
 
 void app_teardown(app *a)
 {
-    if (a->radio)
+    /* Decoders first, in parallel: they must not outlive us even if the
+     * USB device is wedged. Their inputs close before SIGTERM. */
+    rtltcp_close(&a->tcp);
+    child *kids[] = {&a->rtl433, &a->readsb};
+    child_stop_all(kids, 2, CHILD_STOP_GRACE_S);
+    if (a->tuner_started)
         tuner_stop(&a->tun);
     if (a->radio) {
-        radio_stop(a->radio);
+        if (a->radio_started)
+            radio_stop(a->radio);
         radio_close(a->radio);
     }
-    child_stop(&a->rtl433);
-    child_stop(&a->readsb);
     child_free(&a->rtl433);
     child_free(&a->readsb);
-    rtltcp_close(&a->tcp);
     if (a->cfg.readsb.enabled && a->s1090.rg)
         sink_stop(&a->s1090);
     if (a->s433.rg)
         sink_stop(&a->s433);
     if (a->r433.buf)
-        app_save_state(a);
+        app_save_state(a, true);
     mqtt_stop(a->mqtt);
     http_close(&a->http);
     router_destroy(&a->rt);

@@ -1,7 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "config.h"
 
+#include <arpa/inet.h>
 #include <errno.h>
+#include <netinet/in.h>
+#include <stdbool.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -75,8 +78,6 @@ void config_defaults(config *c)
     c->readsb.lat = NAN;
     c->readsb.lon = NAN;
     snprintf(c->rtl433.path, sizeof c->rtl433.path, "%s", DEF_RTL433_PATH);
-    c->rtl433.n_protocols = 1;
-    c->rtl433.protocols[0] = 215;
     snprintf(c->rtl433.convert, sizeof c->rtl433.convert, "%s", DEF_RTL433_CONVERT);
     c->rtl433.digital_gain = DEF_DIGITAL_GAIN;
     c->rtl433.filler = FILLER_NOISE;
@@ -84,19 +85,81 @@ void config_defaults(config *c)
     snprintf(c->mqtt.status_topic, sizeof c->mqtt.status_topic, "%s", DEF_STATUS_TOPIC);
     c->mqtt.discovery = true;
     snprintf(c->mqtt.discovery_prefix, sizeof c->mqtt.discovery_prefix, "%s", DEF_DISCOVERY_PREFIX);
-    c->n_track = 1;
-    config_default_track(&c->track[0]);
-    snprintf(c->track[0].model, sizeof c->track[0].model, "%s", "Emax-W6");
-    c->track[0].id = 1428;
+    c->n_track = 0;
     defaults_learner(&c->learner);
     c->http_port = DEF_HTTP_PORT;
+    snprintf(c->http_bind, sizeof c->http_bind, "%s", DEF_HTTP_BIND);
     snprintf(c->state_file, sizeof c->state_file, "%s", DEF_STATE_FILE);
     c->mode = MODE_AUTO;
     c->log_level = LOG_INFO;
 }
 
+/* Characters that would split rtl_433's "-F mqtt://host:port,retain=0,..."
+ * option or the shell-free argv it lands in. */
+static bool bad_option_chars(const char *s)
+{
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++)
+        if (*p <= ' ' || *p == ',' || *p == '=' || *p == '"' || *p == '\\' || *p == '\'' ||
+            *p == 0x7f)
+            return true;
+    return false;
+}
+
+/* MQTT topic prefix: no wildcards, no empty levels, no control characters. */
+static bool bad_topic(const char *t, bool allow_empty)
+{
+    if (!t[0])
+        return !allow_empty;
+    if (t[0] == '/' || t[strlen(t) - 1] == '/' || strstr(t, "//"))
+        return true;
+    for (const unsigned char *p = (const unsigned char *)t; *p; p++)
+        if (*p < ' ' || *p == '+' || *p == '#' || *p == 0x7f)
+            return true;
+    return false;
+}
+
+static bool is_ip(const char *s)
+{
+    unsigned char buf[sizeof(struct in6_addr)];
+    return inet_pton(AF_INET, s, buf) == 1 || inet_pton(AF_INET6, s, buf) == 1;
+}
+
+static bool has_ctrl(const char *s)
+{
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++)
+        if (*p < ' ' || *p == 0x7f)
+            return true;
+    return false;
+}
+
+static int safety_checks(const config *c, char *err, size_t errlen)
+{
+    const mqtt_cfg *m = &c->mqtt;
+    if (bad_option_chars(m->host) || strchr(m->host, '/'))
+        return snprintf(err, errlen, "mqtt.host contains a forbidden character"), -1;
+    if (bad_option_chars(c->rtl433.mqtt_base) || bad_topic(c->rtl433.mqtt_base, true))
+        return snprintf(err, errlen, "rtl433.mqtt_base must be a plain topic prefix"), -1;
+    if (bad_topic(m->status_topic, false))
+        return snprintf(err, errlen,
+                        "mqtt.status_topic must be a topic prefix without + # or empty levels"),
+               -1;
+    if (bad_topic(m->discovery_prefix, false))
+        return snprintf(err, errlen,
+                        "mqtt.discovery_prefix must be a topic prefix without + # or empty levels"),
+               -1;
+    if (has_ctrl(m->username) || has_ctrl(m->password))
+        return snprintf(err, errlen, "mqtt.username/password contain control characters"), -1;
+    if (!is_ip(c->http_bind))
+        return snprintf(err, errlen, "http.bind must be an IPv4 or IPv6 address"), -1;
+    if (has_ctrl(c->http_cors))
+        return snprintf(err, errlen, "http.cors_origin contains control characters"), -1;
+    return 0;
+}
+
 static int cross_checks(const config *c, char *err, size_t errlen)
 {
+    if (safety_checks(c, err, errlen) != 0)
+        return -1;
     const learner_cfg *l = &c->learner;
     if (l->period_min_s >= l->period_max_s)
         return snprintf(err, errlen, "learner.period_min_s must be < period_max_s"), -1;
