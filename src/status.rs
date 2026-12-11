@@ -11,7 +11,10 @@ use crate::defaults::VERSION;
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct DevStatus {
     pub model: String,
+    /// Configured id (`None`: any).
     pub id: Option<i64>,
+    /// Id currently followed; differs from `id` after a battery change.
+    pub matched_id: Option<i64>,
     pub state: &'static str,
     /// 0 when unknown.
     pub period_s: f64,
@@ -165,6 +168,13 @@ const PER_DEV: &[(&str, &str, &str, Option<&str>, &str)] = &[
         "mdi:close-circle",
     ),
     (
+        "matched_id",
+        "matched id",
+        "{{ value_json.devices[{i}].matched_id }}",
+        None,
+        "mdi:identifier",
+    ),
+    (
         "last_decode_age",
         "last decode age",
         "{{ value_json.devices[{i}].last_decode_age_s }}",
@@ -288,7 +298,7 @@ mod tests {
             ..TrackCfg::default()
         });
         let docs = discovery_docs(&c);
-        assert_eq!(docs.len(), 12);
+        assert_eq!(docs.len(), 13);
         let mut selects = 0;
         for (topic, doc) in &docs {
             let v: Value = serde_json::from_str(doc).unwrap();

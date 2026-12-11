@@ -9,7 +9,8 @@ only for about a second around each predicted transmission.
 
 1. Stop every other add-on that opens the dongle (ADS-B feeders, rtl_433).
 2. Set `track` to the rtl_433 `model` and `id` of your sensor (as shown in
-   rtl_433's JSON output), and `rtl433.protocols` to its protocol number
+   rtl_433's JSON output; `id` is optional, and a new id after a battery
+   change is adopted automatically), and `rtl433.protocols` to its protocol number
    (empty means rtl_433's defaults). Several sensors are supported (up to 8).
    In `auto` mode the add-on refuses to start without a `track` entry.
 3. Optional: set `rtl433.mqtt_base` to the topic base your rtl_433 add-on

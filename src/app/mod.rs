@@ -22,6 +22,7 @@ use crate::child::Managed;
 use crate::config::{Config, RunMode};
 use crate::defaults::{READSB_RING_BYTES, RTL433_RING_BYTES, STATE_SAVE_EVERY_S};
 use crate::http::{HttpServer, Published};
+use crate::idtrack::IdTracker;
 use crate::mqtt::Mqtt;
 use crate::radio::{self, Radio};
 use crate::router::{Router, RouterCtl, RouterStats};
@@ -61,6 +62,8 @@ pub struct App {
     last_mode: SchedMode,
     decodes: Vec<u64>,
     last_decode: Vec<Option<f64>>,
+    /// Per track entry, the rtl_433 id it currently follows.
+    ids: Vec<IdTracker>,
     n_lines: u64,
     other_events: u64,
     /// Since when rtl_433 runs without an rtl_tcp connection.
@@ -79,16 +82,28 @@ pub struct App {
     hup: Arc<AtomicBool>,
 }
 
-fn restore(c: &Config, now: f64) -> Sched {
+/// The scheduler and, per track entry, the id it follows, from the state
+/// file when there is a usable one.
+fn restore(c: &Config, now: f64) -> (Sched, Vec<IdTracker>) {
     let s = Sched::new(c, now);
+    let fresh = |m: &[Option<i64>]| -> Vec<IdTracker> {
+        c.track
+            .iter()
+            .enumerate()
+            .map(|(i, t)| IdTracker::new(m.get(i).copied().flatten().or(t.id)))
+            .collect()
+    };
     if c.state_file.is_empty() {
-        return s;
+        return (s, fresh(&[]));
     }
     match SavedState::load(Path::new(&c.state_file)) {
-        Ok(st) => st.apply(s, c, now, wall_now()),
+        Ok(st) => {
+            let ids = fresh(&st.matched_ids(c));
+            (st.apply(s, c, now, wall_now()), ids)
+        }
         Err(e) => {
             info!("no usable state in {}: {e}", c.state_file);
-            s
+            (s, fresh(&[]))
         }
     }
 }
@@ -112,7 +127,7 @@ impl App {
     pub fn start(cfg: Config, radio_spec: &str) -> anyhow::Result<App> {
         let now = mono_now();
         let (term, hup) = signals().context("cannot install signal handlers")?;
-        let sched = restore(&cfg, now);
+        let (sched, ids) = restore(&cfg, now);
         let ctl = Arc::new(RouterCtl::new());
         ctl.set_hopping(cfg.mode == RunMode::Auto);
         let (p433, c433) = rtrb::RingBuffer::<u8>::new(RTL433_RING_BYTES);
@@ -173,6 +188,7 @@ impl App {
             last_mode,
             decodes: vec![0; n],
             last_decode: vec![None; n],
+            ids,
             n_lines: 0,
             other_events: 0,
             r433_unattached_since: None,

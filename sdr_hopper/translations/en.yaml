@@ -18,7 +18,7 @@ configuration:
     description: Leave host empty to use the Mosquitto add-on through the Supervisor.
   track:
     name: Tracked devices
-    description: rtl_433 model and id (as printed in its JSON), optional channel, burst length in ms.
+    description: rtl_433 model (as printed in its JSON), optional id and channel, burst length in ms. A new id after a battery change is adopted automatically.
   learner:
     name: Learner
     description: Duty limits, window margins and decode latency.

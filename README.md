@@ -147,7 +147,7 @@ is optional; the defaults are in `src/defaults.rs`.
 | `radio.clock_slip_ms` | Largest drift of readsb's sample clock from real time before it is corrected. |
 | `rtl433.mqtt_base` | rtl_433 MQTT base topic. Empty means rtl_433's default `rtl_433/<hostname>`. |
 | `rtl433.digital_gain` | Gain applied after decimation (rtl_433 expects full-scale bursts). |
-| `track[]` | `model` and `id` exactly as rtl_433 prints them in JSON. `channel` is optional, and `burst_ms` is the burst length. A sensor with `required: false` does not hold the radio in search. |
+| `track[]` | `model` exactly as rtl_433 prints it in JSON, with optional `id` and `channel`, and `burst_ms`, the burst length. A sensor with `required: false` does not hold the radio in search. See [Sensor ids](#sensor-ids). |
 | `learner.latency_ms` | Time from the end of a burst to its decode reaching the daemon. |
 | `learner.max_433_duty`, `min_1090_duty` | Caps on time away from ADS-B. Margins shrink to fit. |
 | `mqtt.host` | Empty disables the daemon's own MQTT client and rtl_433's MQTT output. |
@@ -155,11 +155,32 @@ is optional; the defaults are in `src/defaults.rs`.
 MQTT credentials go to rtl_433 through its environment, never its command
 line.
 
+### Sensor ids
+
+Many sensors, the Emax-W6 among them, pick a new random `id` when their
+batteries are changed. A `track` entry is therefore keyed by `model` (and
+`channel`, when set); the `id` only says which sensor to follow first:
+
+- With `id`, that sensor is followed. Without it, the first id heard on that
+  model and channel is followed, so a neighbour's sensor of the same model
+  does not mix its bursts into the learner.
+- Another id on the same model and channel is ignored while the followed one
+  is alive. When the followed id has been silent for 4 periods (at least
+  2 minutes, 10 minutes if the period is unknown) and the same new id is
+  heard twice in a row, the new id is adopted. The learned period is kept,
+  and the new phase is acquired again.
+- The followed id is shown as `matched_id` in `/status` and in Home
+  Assistant, and saved in the state file across restarts. Entity names keep
+  the configured id, so they do not change after an adoption. rtl_433's own
+  MQTT topics and entities do include the new id; rename those in Home
+  Assistant if needed.
+
 ## Status
 
 - `GET /status` returns the mode, the 5-minute duty per band, radio counters
   (retunes, errors, clock slips, dropped buffers), each tracked device (state,
-  period, margin, hits, misses, last decode age) and the child processes.
+  followed id, period, margin, hits, misses, last decode age) and the child
+  processes.
 - `GET /healthz` returns 200 while samples are flowing and both decoders are
   running, otherwise 503.
 - `GET /data/aircraft.json`, `receiver.json` and `stats.json` serve the readsb

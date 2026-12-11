@@ -61,6 +61,9 @@ pub struct SavedDev {
     pub cov: [[f64; 2]; 2],
     pub sm: f64,
     pub hit_rate: f64,
+    /// Id followed when saved, when it differs from the configured one
+    /// (adopted after a battery change, or locked onto without `id`).
+    pub matched_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -89,6 +92,8 @@ struct DevOut<'a> {
     cov: [f64; 3],
     sm: f64,
     hit_rate: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    matched_id: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -113,6 +118,8 @@ struct DevIn {
     cov: [f64; 3],
     sm: f64,
     hit_rate: f64,
+    #[serde(default)]
+    matched_id: Option<f64>,
 }
 
 impl SavedDev {
@@ -127,6 +134,7 @@ impl SavedDev {
             cov: [self.cov[0][0], self.cov[0][1], self.cov[1][1]],
             sm: self.sm,
             hit_rate: self.hit_rate,
+            matched_id: self.matched_id,
         }
     }
 
@@ -142,6 +150,11 @@ impl SavedDev {
             cov: [[d.cov[0], d.cov[1]], [d.cov[1], d.cov[2]]],
             sm: d.sm,
             hit_rate: d.hit_rate,
+            matched_id: d
+                .matched_id
+                .map(|v| check::id_from_wire(v, ANY_ID))
+                .transpose()?
+                .flatten(),
         };
         check::device(&dev)?;
         Ok(dev)
@@ -177,6 +190,7 @@ impl SavedState {
                     cov: d.trk.cov,
                     sm: d.trk.sm,
                     hit_rate: d.trk.hit_rate,
+                    matched_id: None,
                 }
             })
             .collect();
@@ -184,6 +198,31 @@ impl SavedState {
             saved_unix: wall,
             devices,
         }
+    }
+
+    /// Records the ids the track entries follow (by track index); kept only
+    /// where they differ from the configured id.
+    pub fn with_matched(mut self, c: &Config, followed: &[Option<i64>]) -> SavedState {
+        for d in &mut self.devices {
+            if let Some(i) = c.track.iter().position(|t| d.matches(t)) {
+                let f = followed.get(i).copied().flatten();
+                d.matched_id = f.filter(|&f| Some(f) != c.track[i].id);
+            }
+        }
+        self
+    }
+
+    /// The followed id saved for each track entry (by track index).
+    pub fn matched_ids(&self, c: &Config) -> Vec<Option<i64>> {
+        c.track
+            .iter()
+            .map(|t| {
+                self.devices
+                    .iter()
+                    .find(|d| d.matches(t))
+                    .and_then(|d| d.matched_id)
+            })
+            .collect()
     }
 
     /// Restores every saved device that matches a track entry; `mono` and

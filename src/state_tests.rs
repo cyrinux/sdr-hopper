@@ -310,3 +310,23 @@ fn restored_tentative_never_sticks() {
     assert_eq!(n.dev[0].trk.st, TrkState::Search);
     assert_eq!(n.dev[0].trk.p_old, 30.0);
 }
+
+#[test]
+fn adopted_ids_survive_a_restart_and_old_files_still_load() {
+    let c = cfg2();
+    let s = sched2(&c, 30.0).tick(200.0);
+    // Device 0 adopted a new id; device 1 still follows its configured 9.
+    let st = SavedState::capture(&s, &c, 200.0, WALL).with_matched(&c, &[Some(2051), Some(9)]);
+    let txt = st.encode().expect("encode");
+    assert!(txt.contains("\"matched_id\":2051"), "{txt}");
+    assert_eq!(txt.matches("matched_id").count(), 1, "{txt}");
+    let back = SavedState::decode(&txt).expect("decode");
+    assert_eq!(back.matched_ids(&c), vec![Some(2051), None]);
+    // A file written before matched_id existed.
+    let old = txt.replace(",\"matched_id\":2051", "");
+    let back = SavedState::decode(&old).expect("decode old");
+    assert_eq!(back.matched_ids(&c), vec![None, None]);
+    // A hostile id is rejected with its device.
+    let bad = txt.replace("\"matched_id\":2051", "\"matched_id\":1e300");
+    assert_eq!(SavedState::decode(&bad).expect("envelope").devices.len(), 1);
+}

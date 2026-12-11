@@ -19,6 +19,7 @@ pub mod events;
 pub mod filler;
 pub mod fir;
 pub mod http;
+pub mod idtrack;
 pub mod learner;
 pub mod mqtt;
 pub mod radio;
