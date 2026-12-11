@@ -9,7 +9,9 @@ out=${1:?target directory}
 rm -rf "$out"
 mkdir -p "$out/src"
 cp -r "$root/ha-addon/sdr_hopper/." "$out/"
-git -C "$root" archive HEAD | tar -x -C "$out/src"
+# Without ha-addon/: the Supervisor scans add-on folders recursively for
+# config.yaml, and a second copy would shadow this one.
+git -C "$root" archive HEAD -- . ":(exclude)ha-addon" | tar -x -C "$out/src"
 {
     # Drop the e2e test stage and the trailing default target.
     sed '/^# Test image for tests\/e2e_sim.sh/,$d' "$root/docker/Dockerfile"
