@@ -18,8 +18,10 @@ jq -e 'type == "object"' "$OPT" > /dev/null || { log "$OPT is not a JSON object"
 printf '{}' > "$TMP/svc.json"
 printf '{}' > "$TMP/loc.json"
 if [ -n "${SUPERVISOR_TOKEN:-}" ]; then
+    # The token goes to curl through a private file, not its argv.
+    printf 'Authorization: Bearer %s\n' "$SUPERVISOR_TOKEN" > "$TMP/auth"
     if [ -z "$(jq -r '.mqtt.host // ""' "$OPT")" ]; then
-        if curl -fsS -m 10 -H "Authorization: Bearer $SUPERVISOR_TOKEN" -o "$TMP/svc.json" "$API/services/mqtt"; then
+        if curl -fsS -m 10 -H "@$TMP/auth" -o "$TMP/svc.json" "$API/services/mqtt"; then
             log "MQTT from the Supervisor service: $(jq -r '"\(.data.host):\(.data.port)"' "$TMP/svc.json")"
         else
             printf '{}' > "$TMP/svc.json"
@@ -27,7 +29,7 @@ if [ -n "${SUPERVISOR_TOKEN:-}" ]; then
         fi
     fi
     if [ "$(jq -r '.readsb.lat // "null"' "$OPT")" = "null" ]; then
-        curl -fsS -m 10 -H "Authorization: Bearer $SUPERVISOR_TOKEN" -o "$TMP/loc.json" "$API/core/api/config" \
+        curl -fsS -m 10 -H "@$TMP/auth" -o "$TMP/loc.json" "$API/core/api/config" \
             || printf '{}' > "$TMP/loc.json"
     fi
 fi
@@ -41,7 +43,7 @@ jq --slurpfile s "$TMP/svc.json" --slurpfile l "$TMP/loc.json" '
     | .readsb.json_dir = "/run/readsb"
     | .http = ((.http // {}) + {bind: "0.0.0.0", port: 8080})' "$OPT" > "$CFG.new"
 mv "$CFG.new" "$CFG"
-rm -f "$TMP/svc.json" "$TMP/loc.json"
+rm -f "$TMP/svc.json" "$TMP/loc.json" "$TMP/auth"
 [ -n "${SDRH_DRY_RUN:-}" ] && exit 0
 unset SUPERVISOR_TOKEN HASSIO_TOKEN
 exec sdr-hopper --config "$CFG"

@@ -76,7 +76,7 @@ pub fn rtl433(c: &Config, port: u16) -> ChildSpec {
         };
         a.extend([
             "-F".into(),
-            format!("mqtt://{}:{},retain=0{base}", m.host, m.port),
+            format!("mqtt://{}:{},retain=0{base}", url_host(&m.host), m.port),
         ]);
         if !m.username.is_empty() {
             env.push(("MQTT_USERNAME".to_string(), m.username.clone()));
@@ -136,5 +136,23 @@ mod tests {
         assert!(!format!("{s:?}").contains("secret"));
         c.mqtt.host.clear();
         assert!(!rtl433(&c, 1).args.join(" ").contains("mqtt"));
+    }
+}
+
+/// An IPv6 literal needs brackets in a URL.
+pub fn url_host(h: &str) -> String {
+    if h.contains(':') && !h.starts_with('[') {
+        format!("[{h}]")
+    } else {
+        h.to_string()
+    }
+}
+
+#[cfg(test)]
+mod url_tests {
+    #[test]
+    fn ipv6_hosts_are_bracketed() {
+        assert_eq!(super::url_host("fd00::1"), "[fd00::1]");
+        assert_eq!(super::url_host("broker"), "broker");
     }
 }

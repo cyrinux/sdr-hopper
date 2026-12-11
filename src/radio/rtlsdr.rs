@@ -152,10 +152,15 @@ impl Radio for RtlRadio {
         if let Err(e) = self.dev.reset_buffer() {
             warn!("rtlsdr_reset_buffer failed: {e}");
         }
+        self.stopping.store(false, Ordering::Release);
+        self.ended.store(false, Ordering::Release);
         let (dev, stopping, ended) = (self.dev.clone(), self.stopping.clone(), self.ended.clone());
         let h = std::thread::Builder::new()
             .name("usb".into())
             .spawn(move || {
+                if stopping.load(Ordering::Acquire) {
+                    return; // stopped before streaming began
+                }
                 let rc = dev.read_async(USB_BUFFERS, USB_BUF_BYTES as u32, &mut |b| sink(b));
                 if !stopping.load(Ordering::Acquire) {
                     error!("rtlsdr stream ended unexpectedly: {rc:?} (device unplugged?)");
@@ -172,12 +177,7 @@ impl Radio for RtlRadio {
         let h = self.reader.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(h) = h {
             self.stopping.store(true, Ordering::Release);
-            if let Err(e) = self.dev.cancel_async() {
-                warn!("rtlsdr_cancel_async: {e}");
-            }
-            if h.join().is_err() {
-                error!("USB reader thread panicked");
-            }
+            stop_reader(h, || self.dev.cancel_async().is_ok());
         }
     }
 
@@ -185,6 +185,27 @@ impl Radio for RtlRadio {
         self.ended.load(Ordering::Acquire)
     }
 }
+
+/// librtlsdr ignores cancel_async until read_async has started streaming
+/// (and read_async clears a pending cancel on entry), so a stop issued right
+/// after start would be lost: repeat the cancel until the reader is gone, and
+/// give up on joining it after `STOP_DEADLINE`.
+fn stop_reader(h: std::thread::JoinHandle<()>, mut cancel: impl FnMut() -> bool) {
+    let t0 = std::time::Instant::now();
+    while !h.is_finished() {
+        if t0.elapsed() > STOP_DEADLINE {
+            error!("USB reader thread did not stop; leaving it behind");
+            return;
+        }
+        let _ = cancel();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    if h.join().is_err() {
+        error!("USB reader thread panicked");
+    }
+}
+
+const STOP_DEADLINE: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl Drop for RtlRadio {
     fn drop(&mut self) {
@@ -195,6 +216,39 @@ impl Drop for RtlRadio {
 #[cfg(test)]
 mod tests {
     use super::nearest_gain;
+
+    /// A reader that only reacts to a cancel issued after it "starts
+    /// streaming" (as librtlsdr does) is still stopped by stop_reader.
+    #[test]
+    fn stop_right_after_start_is_not_lost() {
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+        use std::sync::Arc;
+        let streaming = Arc::new(AtomicBool::new(false));
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let calls = Arc::new(AtomicU32::new(0));
+        let (s2, c2) = (streaming.clone(), cancelled.clone());
+        let h = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            c2.store(false, Ordering::SeqCst); // read_async clears a pending cancel
+            s2.store(true, Ordering::SeqCst);
+            while !c2.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        });
+        let (s3, c3, n3) = (streaming.clone(), cancelled.clone(), calls.clone());
+        let t0 = std::time::Instant::now();
+        super::stop_reader(h, move || {
+            n3.fetch_add(1, Ordering::SeqCst);
+            if s3.load(Ordering::SeqCst) {
+                c3.store(true, Ordering::SeqCst);
+                true
+            } else {
+                false // -2: not streaming yet
+            }
+        });
+        assert!(t0.elapsed() < std::time::Duration::from_secs(1));
+        assert!(calls.load(Ordering::SeqCst) >= 2);
+    }
 
     #[test]
     fn nearest_gain_picks_closest_step() {

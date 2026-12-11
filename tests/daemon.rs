@@ -112,3 +112,37 @@ fn bad_config_is_rejected_with_the_key_name() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("mqtt.host"), "{err}");
 }
+
+#[test]
+fn sigterm_is_quick_with_the_mqtt_broker_unreachable() {
+    let d = workdir("mqdown");
+    let readsb = script(&d, "readsb", "exec cat > /dev/null");
+    let rtl433 = script(&d, "rtl_433", "exec sleep 1000");
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let cfg = serde_json::json!({
+        "mode": "adsb_only",
+        "readsb": {"path": readsb, "json_dir": d.join("json")},
+        "rtl433": {"path": rtl433},
+        "mqtt": {"host": "127.0.0.1", "port": port},
+        "http": {"port": 0},
+        "state_file": d.join("state.json"),
+    });
+    let p = d.join("cfg.json");
+    std::fs::write(&p, cfg.to_string()).unwrap();
+    let mut c = start(&p, "sim:period=8", &d.join("log"));
+    std::thread::sleep(Duration::from_millis(3000));
+    let t0 = Instant::now();
+    kill(Pid::from_raw(c.id() as i32), Signal::SIGTERM).unwrap();
+    let code = wait_exit(&mut c, Duration::from_secs(20));
+    let took = t0.elapsed();
+    let log = std::fs::read_to_string(d.join("log")).unwrap();
+    assert_eq!(code, Some(0), "{log}");
+    assert!(
+        took < Duration::from_secs(4),
+        "shutdown took {took:?}\n{log}"
+    );
+}

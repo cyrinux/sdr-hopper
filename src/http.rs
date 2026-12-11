@@ -1,19 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Status HTTP server: GET /status, /healthz and /data/{aircraft,receiver,
-//! stats}.json. It runs on its own threads and only reads a snapshot that
-//! the control loop publishes, so slow clients cannot delay the scheduler.
+//! Status HTTP/1.0 server: GET /status, /healthz and /data/{aircraft,
+//! receiver,stats}.json. It runs on its own threads and only reads a
+//! snapshot that the control loop publishes, so slow clients cannot delay
+//! the scheduler. Every connection has read and write timeouts, at most
+//! `HTTP_MAX_CLIENTS` are served at once, and /healthz is answered even when
+//! that limit is reached, so idle clients cannot trip a health check.
 
-use std::net::{IpAddr, SocketAddr};
+use std::io::{ErrorKind, Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use tiny_http::{Header, Method, Request, Response, Server};
 use tracing::{info, warn};
 
-use crate::defaults::HTTP_MAX_CLIENTS;
+use crate::defaults::{HTTP_IO_TIMEOUT_S, HTTP_MAX_CLIENTS};
+
+const MAX_REQUEST: usize = 4096;
+const ACCEPT_POLL: Duration = Duration::from_millis(50);
+/// Budget for a request handled on the accept thread when at the limit.
+const INLINE_IO: Duration = Duration::from_millis(250);
 
 const DATA_FILES: &[&str] = &["aircraft.json", "receiver.json", "stats.json"];
 const MAX_FILE_BYTES: u64 = 16 << 20;
@@ -55,8 +63,8 @@ fn read_data(dir: &Path, name: &str) -> Reply {
 }
 
 /// Pure routing, for tests.
-pub fn route(method: &Method, url: &str, json_dir: &Path, p: &Published) -> Reply {
-    if *method != Method::Get && *method != Method::Head {
+pub fn route(method: &str, url: &str, json_dir: &Path, p: &Published) -> Reply {
+    if method != "GET" && method != "HEAD" {
         return text(405, "method not allowed\n");
     }
     let path = url.split('?').next().unwrap_or("");
@@ -89,8 +97,9 @@ pub struct HttpServer {
 struct Ctx {
     dir: PathBuf,
     published: Arc<Published>,
-    cors: Option<Header>,
+    cors: String,
     active: AtomicUsize,
+    io_timeout: Duration,
 }
 
 impl HttpServer {
@@ -101,26 +110,22 @@ impl HttpServer {
         cors_origin: &str,
         published: Arc<Published>,
     ) -> anyhow::Result<HttpServer> {
-        let server = Server::http(SocketAddr::new(bind, port))
+        let l = TcpListener::bind(SocketAddr::new(bind, port))
             .map_err(|e| anyhow::anyhow!("http: cannot listen on {bind}:{port}: {e}"))?;
-        let addr = server
-            .server_addr()
-            .to_ip()
-            .unwrap_or(SocketAddr::new(bind, port));
-        let cors = (!cors_origin.is_empty())
-            .then(|| Header::from_bytes("Access-Control-Allow-Origin", cors_origin).ok())
-            .flatten();
+        l.set_nonblocking(true)?;
+        let addr = l.local_addr()?;
         let ctx = Arc::new(Ctx {
             dir: json_dir.into(),
             published,
-            cors,
+            cors: cors_origin.to_string(),
             active: AtomicUsize::new(0),
+            io_timeout: Duration::from_secs_f64(HTTP_IO_TIMEOUT_S),
         });
         let stop = Arc::new(AtomicBool::new(false));
         let st = stop.clone();
         let h = std::thread::Builder::new()
             .name("http".into())
-            .spawn(move || accept_loop(&server, &ctx, &st))?;
+            .spawn(move || accept_loop(&l, &ctx, &st))?;
         info!("http: listening on {addr}");
         Ok(HttpServer {
             stop,
@@ -129,6 +134,7 @@ impl HttpServer {
         })
     }
 
+    /// Stops accepting; in-flight requests finish within their timeouts.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Release);
         if let Some(h) = self.thread.lock().unwrap_or_else(|e| e.into_inner()).take() {
@@ -143,53 +149,110 @@ impl Drop for HttpServer {
     }
 }
 
-fn accept_loop(server: &Server, ctx: &Arc<Ctx>, stop: &AtomicBool) {
+/// Never exits on accept errors (EMFILE, ENOBUFS ...): it logs, waits and
+/// tries again, so the server cannot die silently.
+fn accept_loop(l: &TcpListener, ctx: &Arc<Ctx>, stop: &AtomicBool) {
+    let mut last_err = Instant::now() - Duration::from_secs(60);
     while !stop.load(Ordering::Acquire) {
-        let req = match server.recv_timeout(Duration::from_millis(200)) {
-            Ok(Some(r)) => r,
-            Ok(None) => continue,
+        match l.accept() {
+            Ok((s, _)) => dispatch(s, ctx),
+            Err(e) if e.kind() == ErrorKind::WouldBlock => std::thread::sleep(ACCEPT_POLL),
             Err(e) => {
-                warn!("http: {e}");
-                continue;
+                if last_err.elapsed() > Duration::from_secs(10) {
+                    warn!("http: accept: {e}");
+                    last_err = Instant::now();
+                }
+                std::thread::sleep(Duration::from_millis(200));
             }
-        };
-        if ctx.active.load(Ordering::Acquire) >= HTTP_MAX_CLIENTS {
-            let _ = req.respond(Response::from_string("busy\n").with_status_code(503));
-            continue;
-        }
-        ctx.active.fetch_add(1, Ordering::AcqRel);
-        let c = ctx.clone();
-        let spawned = std::thread::Builder::new()
-            .name("http-req".into())
-            .spawn(move || {
-                answer(req, &c);
-                c.active.fetch_sub(1, Ordering::AcqRel);
-            });
-        if spawned.is_err() {
-            ctx.active.fetch_sub(1, Ordering::AcqRel);
         }
     }
 }
 
-fn answer(req: Request, ctx: &Ctx) {
-    let r = route(req.method(), req.url(), &ctx.dir, &ctx.published);
-    let mut resp = Response::from_data(r.body).with_status_code(r.code);
-    if let Ok(h) = Header::from_bytes("Content-Type", r.content_type) {
-        resp.add_header(h);
+fn dispatch(s: TcpStream, ctx: &Arc<Ctx>) {
+    if ctx.active.fetch_add(1, Ordering::AcqRel) >= HTTP_MAX_CLIENTS {
+        ctx.active.fetch_sub(1, Ordering::AcqRel);
+        // At the limit: answer /healthz (tiny) on this thread with a short
+        // budget, refuse anything else.
+        serve(s, ctx, INLINE_IO, true);
+        return;
     }
-    if let Ok(h) = Header::from_bytes("Cache-Control", "no-store") {
-        resp.add_header(h);
+    let c = ctx.clone();
+    let spawned = std::thread::Builder::new()
+        .name("http-req".into())
+        .spawn(move || {
+            serve(s, &c, c.io_timeout, false);
+            c.active.fetch_sub(1, Ordering::AcqRel);
+        });
+    if spawned.is_err() {
+        ctx.active.fetch_sub(1, Ordering::AcqRel);
     }
-    if let Some(h) = &ctx.cors {
-        resp.add_header(h.clone());
+}
+
+/// Reads the request head (bounded in size and time).
+fn read_head(s: &mut TcpStream, deadline: Instant) -> Option<String> {
+    let mut buf = Vec::with_capacity(512);
+    let mut chunk = [0u8; 512];
+    while !buf.windows(4).any(|w| w == b"\r\n\r\n") && !buf.windows(2).any(|w| w == b"\n\n") {
+        if buf.len() >= MAX_REQUEST || Instant::now() >= deadline {
+            break;
+        }
+        match s.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
     }
-    let _ = req.respond(resp);
+    let line = buf.split(|&b| b == b'\n').next()?;
+    Some(String::from_utf8_lossy(line).trim_end().to_string())
+}
+
+fn serve(mut s: TcpStream, ctx: &Ctx, io: Duration, busy: bool) {
+    let _ = s.set_nonblocking(false);
+    let _ = s.set_read_timeout(Some(io));
+    let _ = s.set_write_timeout(Some(io));
+    let Some(line) = read_head(&mut s, Instant::now() + io) else {
+        return;
+    };
+    let mut it = line.split_whitespace();
+    let (method, url) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
+    let r = if busy && url.split('?').next() != Some("/healthz") {
+        text(503, "busy\n")
+    } else {
+        route(method, url, &ctx.dir, &ctx.published)
+    };
+    let _ = s.write_all(head(&r, &ctx.cors).as_bytes());
+    if method != "HEAD" {
+        let _ = s.write_all(&r.body);
+    }
+    let _ = s.shutdown(std::net::Shutdown::Both);
+}
+
+fn head(r: &Reply, cors: &str) -> String {
+    let reason = match r.code {
+        200 => "OK",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        503 => "Service Unavailable",
+        _ => "Error",
+    };
+    let cors = if cors.is_empty() {
+        String::new()
+    } else {
+        format!("Access-Control-Allow-Origin: {cors}\r\n")
+    };
+    format!(
+        "HTTP/1.0 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
+         Cache-Control: no-store\r\n{cors}Connection: close\r\n\r\n",
+        r.code,
+        r.content_type,
+        r.body.len()
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Read, Write};
 
     #[test]
     fn routes() {
@@ -197,25 +260,19 @@ mod tests {
         *p.status_json.write().unwrap() = "{\"mode\":\"x\"}".into();
         let dir = std::env::temp_dir().join(format!("sdrh-http-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let r = route(&Method::Get, "/status?x=1", &dir, &p);
+        let r = route("GET", "/status?x=1", &dir, &p);
         assert_eq!(
             (r.code, r.body.as_slice()),
             (200, b"{\"mode\":\"x\"}".as_slice())
         );
-        assert_eq!(route(&Method::Get, "/healthz", &dir, &p).code, 503);
+        assert_eq!(route("GET", "/healthz", &dir, &p).code, 503);
         p.healthy.store(true, Ordering::Release);
-        assert_eq!(route(&Method::Get, "/healthz", &dir, &p).code, 200);
-        assert_eq!(route(&Method::Post, "/status", &dir, &p).code, 405);
-        assert_eq!(
-            route(&Method::Get, "/data/../../etc/passwd", &dir, &p).code,
-            404
-        );
-        assert_eq!(
-            route(&Method::Get, "/data/aircraft.json", &dir, &p).code,
-            404
-        );
+        assert_eq!(route("GET", "/healthz", &dir, &p).code, 200);
+        assert_eq!(route("POST", "/status", &dir, &p).code, 405);
+        assert_eq!(route("GET", "/data/../../etc/passwd", &dir, &p).code, 404);
+        assert_eq!(route("GET", "/data/aircraft.json", &dir, &p).code, 404);
         std::fs::write(dir.join("aircraft.json"), "{\"now\":1}").unwrap();
-        let r = route(&Method::Get, "/data/aircraft.json", &dir, &p);
+        let r = route("GET", "/data/aircraft.json", &dir, &p);
         assert_eq!(
             (r.code, r.body.as_slice()),
             (200, b"{\"now\":1}".as_slice())
@@ -224,7 +281,7 @@ mod tests {
     }
 
     fn get(addr: SocketAddr, path: &str) -> String {
-        let mut s = std::net::TcpStream::connect(addr).unwrap();
+        let mut s = TcpStream::connect(addr).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
         write!(s, "GET {path} HTTP/1.0\r\n\r\n").unwrap();
         let mut out = String::new();
@@ -236,21 +293,49 @@ mod tests {
     fn serves_on_loopback_without_cors_and_survives_idle_clients() {
         let p = Arc::new(Published::default());
         *p.status_json.write().unwrap() = "{}".into();
+        p.healthy.store(true, Ordering::Release);
         let srv =
             HttpServer::start("127.0.0.1".parse().unwrap(), 0, "/nonexistent", "", p).unwrap();
-        // Clients that connect and never send keep their threads busy only.
-        let idle: Vec<_> = (0..3)
-            .map(|_| std::net::TcpStream::connect(srv.addr).unwrap())
+        // More idle clients than the limit: they hold every worker slot.
+        let idle: Vec<_> = (0..HTTP_MAX_CLIENTS + 4)
+            .map(|_| TcpStream::connect(srv.addr).unwrap())
             .collect();
+        std::thread::sleep(Duration::from_millis(300));
+        let t0 = Instant::now();
+        let r = get(srv.addr, "/healthz");
+        assert!(r.starts_with("HTTP/1.0 200"), "{r}");
+        assert!(t0.elapsed() < Duration::from_secs(1), "{:?}", t0.elapsed());
+        let busy = get(srv.addr, "/status");
+        assert!(busy.starts_with("HTTP/1.0 503"), "{busy}");
+        // Idle clients time out and free their slots.
+        std::thread::sleep(Duration::from_secs_f64(HTTP_IO_TIMEOUT_S + 0.5));
         let r = get(srv.addr, "/status");
-        assert!(
-            r.starts_with("HTTP/1.0 200") || r.starts_with("HTTP/1.1 200"),
-            "{r}"
-        );
+        assert!(r.starts_with("HTTP/1.0 200"), "{r}");
         assert!(!r
             .to_ascii_lowercase()
             .contains("access-control-allow-origin"));
         drop(idle);
+        let t0 = Instant::now();
+        srv.stop();
+        assert!(t0.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn cors_header_only_when_configured() {
+        let p = Arc::new(Published::default());
+        let srv = HttpServer::start(
+            "127.0.0.1".parse().unwrap(),
+            0,
+            "/nonexistent",
+            "https://example.org",
+            p,
+        )
+        .unwrap();
+        let r = get(srv.addr, "/status");
+        assert!(
+            r.contains("Access-Control-Allow-Origin: https://example.org\r\n"),
+            "{r}"
+        );
         srv.stop();
     }
 }

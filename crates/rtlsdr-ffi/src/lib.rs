@@ -9,6 +9,8 @@
 
 use std::ffi::{c_char, c_int, c_uchar, c_void, CStr};
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 #[allow(non_camel_case_types)]
 type rtlsdr_dev_t = c_void;
@@ -81,22 +83,35 @@ pub fn device_name(index: u32) -> String {
     unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
 }
 
-/// An open dongle. Control calls may run on any thread, concurrently with
-/// one thread blocked in [`Device::read_async`].
+/// An open dongle. Control calls are serialised by an internal mutex and may
+/// run on any thread, concurrently with the one thread allowed inside
+/// [`Device::read_async`] (a second concurrent `read_async` is refused).
 pub struct Device {
     dev: *mut rtlsdr_dev_t,
+    /// Held for every control call (register access over USB control
+    /// transfers); never held across `read_async`.
+    ctl: Mutex<()>,
+    /// True while a thread is inside `read_async`.
+    streaming: AtomicBool,
 }
 
-// SAFETY: the handle is an opaque pointer owned by this struct. librtlsdr
-// serialises register access internally (I2C repeater + USB control
-// transfers) and explicitly supports control calls from another thread while
-// rtlsdr_read_async runs (rtl_tcp's command thread does this). The pointer is
-// only freed in Drop, which requires exclusive ownership.
+// SAFETY: the handle is an opaque pointer owned by this struct and only
+// freed in Drop, which requires exclusive ownership, so moving the owner to
+// another thread is sound.
 unsafe impl Send for Device {}
-// SAFETY: see Send; every method takes &self and calls thread-safe API.
+// SAFETY: shared use follows the only concurrency pattern librtlsdr
+// supports (the one rtl_tcp relies on): at most one thread streaming in
+// rtlsdr_read_async (enforced by `streaming`), control calls from other
+// threads one at a time (enforced by `ctl`, since librtlsdr itself does not
+// serialise register access), and rtlsdr_cancel_async from any thread (it
+// only flips the async state and cancels libusb transfers).
 unsafe impl Sync for Device {}
 
 impl Device {
+    fn lock(&self) -> MutexGuard<'_, ()> {
+        self.ctl.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Opens device `index`.
     pub fn open(index: u32) -> Result<Device, Error> {
         let mut dev: *mut rtlsdr_dev_t = std::ptr::null_mut();
@@ -109,10 +124,15 @@ impl Device {
                 code: -1,
             });
         }
-        Ok(Device { dev })
+        Ok(Device {
+            dev,
+            ctl: Mutex::new(()),
+            streaming: AtomicBool::new(false),
+        })
     }
 
     pub fn set_sample_rate(&self, rate: u32) -> Result<(), Error> {
+        let _g = self.lock();
         // SAFETY: self.dev is a live handle (invariant of Device).
         check("rtlsdr_set_sample_rate", unsafe {
             rtlsdr_set_sample_rate(self.dev, rate)
@@ -120,6 +140,7 @@ impl Device {
     }
 
     pub fn set_center_freq(&self, hz: u32) -> Result<(), Error> {
+        let _g = self.lock();
         // SAFETY: live handle.
         check("rtlsdr_set_center_freq", unsafe {
             rtlsdr_set_center_freq(self.dev, hz)
@@ -127,6 +148,7 @@ impl Device {
     }
 
     pub fn set_freq_correction(&self, ppm: i32) -> Result<(), Error> {
+        let _g = self.lock();
         // SAFETY: live handle.
         check("rtlsdr_set_freq_correction", unsafe {
             rtlsdr_set_freq_correction(self.dev, ppm)
@@ -135,6 +157,7 @@ impl Device {
 
     /// Supported tuner gains in tenths of dB, ascending.
     pub fn tuner_gains(&self) -> Result<Vec<i32>, Error> {
+        let _g = self.lock();
         // SAFETY: live handle; a NULL array asks only for the count.
         let n = unsafe { rtlsdr_get_tuner_gains(self.dev, std::ptr::null_mut()) };
         if n <= 0 {
@@ -157,6 +180,7 @@ impl Device {
 
     /// `manual == false` selects tuner AGC.
     pub fn set_tuner_gain_mode(&self, manual: bool) -> Result<(), Error> {
+        let _g = self.lock();
         // SAFETY: live handle.
         check("rtlsdr_set_tuner_gain_mode", unsafe {
             rtlsdr_set_tuner_gain_mode(self.dev, c_int::from(manual))
@@ -164,6 +188,7 @@ impl Device {
     }
 
     pub fn set_tuner_gain(&self, tenths_db: i32) -> Result<(), Error> {
+        let _g = self.lock();
         // SAFETY: live handle.
         check("rtlsdr_set_tuner_gain", unsafe {
             rtlsdr_set_tuner_gain(self.dev, tenths_db)
@@ -171,6 +196,7 @@ impl Device {
     }
 
     pub fn set_agc_mode(&self, on: bool) -> Result<(), Error> {
+        let _g = self.lock();
         // SAFETY: live handle.
         check("rtlsdr_set_agc_mode", unsafe {
             rtlsdr_set_agc_mode(self.dev, c_int::from(on))
@@ -178,6 +204,7 @@ impl Device {
     }
 
     pub fn set_bias_tee(&self, on: bool) -> Result<(), Error> {
+        let _g = self.lock();
         // SAFETY: live handle.
         check("rtlsdr_set_bias_tee", unsafe {
             rtlsdr_set_bias_tee(self.dev, c_int::from(on))
@@ -185,6 +212,7 @@ impl Device {
     }
 
     pub fn reset_buffer(&self) -> Result<(), Error> {
+        let _g = self.lock();
         // SAFETY: live handle.
         check("rtlsdr_reset_buffer", unsafe {
             rtlsdr_reset_buffer(self.dev)
@@ -200,18 +228,26 @@ impl Device {
         buf_len: u32,
         f: &mut dyn FnMut(&[u8]),
     ) -> Result<(), Error> {
+        if self.streaming.swap(true, Ordering::AcqRel) {
+            return Err(Error {
+                call: "rtlsdr_read_async (already streaming)",
+                code: -16,
+            });
+        }
         let mut cb: &mut dyn FnMut(&[u8]) = f;
         let ctx = &mut cb as *mut &mut dyn FnMut(&[u8]) as *mut c_void;
         // SAFETY: `ctx` points to `cb` on this stack frame, which outlives the
         // call: rtlsdr_read_async only invokes the callback before it returns,
         // always on this thread.
         let rc = unsafe { rtlsdr_read_async(self.dev, trampoline, ctx, buf_num, buf_len) };
+        self.streaming.store(false, Ordering::Release);
         check("rtlsdr_read_async", rc)
     }
 
     /// Makes a concurrent [`Device::read_async`] return.
     pub fn cancel_async(&self) -> Result<(), Error> {
-        // SAFETY: live handle; documented as callable from another thread.
+        // SAFETY: live handle; cancel_async is the one call meant to run on
+        // another thread while read_async streams (see the Sync impl).
         check("rtlsdr_cancel_async", unsafe {
             rtlsdr_cancel_async(self.dev)
         })

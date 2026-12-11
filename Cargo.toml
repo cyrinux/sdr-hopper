@@ -34,7 +34,6 @@ rtrb = "0.4"
 nix = { version = "0.32", features = ["signal", "fs", "process"] }
 signal-hook = "0.4"
 rumqttc = { version = "0.25", default-features = false }
-tiny_http = "0.12"
 clap = { version = "4", features = ["derive"] }
 
 [dev-dependencies]

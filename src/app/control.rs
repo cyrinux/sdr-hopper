@@ -254,9 +254,8 @@ impl App {
     }
 
     fn shutdown(mut self) {
-        self.tuner.stop();
-        self.radio.stop();
-        // Close the decoders' inputs first: blocked on a silent pipe or
+        // Decoders first, so they cannot outlive us even if the USB device
+        // is wedged. Close their inputs first: blocked on a silent pipe or
         // socket, they would not act on SIGTERM until the grace expires.
         self.rtltcp.close();
         if let Some(s) = &self.sink_1090 {
@@ -268,6 +267,8 @@ impl App {
         kids.push(&mut self.rtl433);
         let took = stop_all(&mut kids, Duration::from_secs_f64(CHILD_STOP_GRACE_S));
         info!("children stopped in {:.2} s", took.as_secs_f64());
+        self.tuner.stop();
+        self.radio.stop();
         if let Some(s) = &self.sink_1090 {
             s.stop();
         }

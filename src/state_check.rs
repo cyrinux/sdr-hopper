@@ -62,6 +62,11 @@ fn covariance(c: &[[f64; 2]; 2]) -> Result<(), Reject> {
     if c00 < 0.0 || c11 < 0.0 {
         return Err(Reject::NegativeVariance);
     }
+    // Bounds keep c00 * c11 finite and the first update after a restore
+    // sane: 100 s of phase sigma, 1 s of period sigma.
+    if c00 > 1e4 || c11 > 1.0 {
+        return Err(Reject::NotPsd);
+    }
     if c01 != c10 || c01 * c01 > c00 * c11 * (1.0 + COV_PSD_REL_TOL) {
         return Err(Reject::NotPsd);
     }

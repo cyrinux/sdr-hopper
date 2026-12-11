@@ -188,6 +188,8 @@ fn rejects_bad_covariance() {
         d.cov[1][0] = 1.0;
     });
     assert_rejected(&c, |d| d.cov[1][0] = d.cov[0][1] + 1e-3);
+    assert_rejected(&c, |d| d.cov[1][1] = 1e300); // c00 * c11 would overflow
+    assert_rejected(&c, |d| d.cov[0][0] = 1e6);
 }
 
 #[test]

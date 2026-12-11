@@ -22,7 +22,7 @@ mkdir "$W/bin"
 cat > "$W/bin/curl" <<STUB
 #!/bin/sh
 out=""; url=""
-while [ \$# -gt 0 ]; do case "\$1" in -o) out=\$2; shift 2;; -*) [ "\$1" = -m ] || [ "\$1" = -H ] && shift; shift;; *) url=\$1; shift;; esac; done
+while [ \$# -gt 0 ]; do case "\$1" in -o) out=\$2; shift 2;; -H) [ "\$2" = "@$W/tmp/auth" ] && grep -q "Bearer t" "$W/tmp/auth" || exit 9; shift 2;; -*) [ "\$1" = -m ] && shift; shift;; *) url=\$1; shift;; esac; done
 case "\$url" in */services/mqtt) cp "$W/svc.json" "\$out";; */core/api/config) printf '{"latitude":1.5,"longitude":-2.25}' > "\$out";; *) exit 22;; esac
 STUB
 chmod +x "$W/bin/curl"
@@ -38,5 +38,5 @@ check '.track[0].model == "M\\\"x\n"'
 check '.mqtt.host == "core-mosquitto" and .mqtt.username == "u\\1" and .mqtt.password == "p\"\\n%s"'
 check '.readsb.lat == 1.5 and .readsb.lon == -2.25'
 check '.http.bind == "0.0.0.0" and .state_file == "/data/state.json"'
-[ ! -e "$W/tmp/svc.json" ] || { echo "FAIL credentials left on disk"; fail=1; }
+[ ! -e "$W/tmp/svc.json" ] && [ ! -e "$W/tmp/auth" ] || { echo "FAIL credentials left on disk"; fail=1; }
 exit $fail
