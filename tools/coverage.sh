@@ -6,7 +6,7 @@ set -eu
 build=${1:?build dir}
 min=${2:-80}
 shift 2 2>/dev/null || shift $#
-files=${*:-"learner.c acquire.c sched.c fir.c filler.c router.c clockslave.c ring.c events.c config.c config_fields.c state.c"}
+files=${*:-"learner.c acquire.c scheduler.c fir.c filler.c router.c clockslave.c ring.c events.c config.c config_fields.c state.c"}
 objdir="$build/CMakeFiles/sdrh_core.dir/src"
 fail=0
 for f in $files; do

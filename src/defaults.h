@@ -82,7 +82,7 @@
 #define DEADLINE_EXTRA_S 0.15
 #define HIT_RATE_ALPHA 0.02
 #define LOST_PROB 1e-6
-#define N_LOST_MIN 6
+#define N_LOST_MIN 16
 #define N_LOST_MAX 40
 #define BIG_RESID_RUN 3
 #define TENTATIVE_MAX_MISSES 6
