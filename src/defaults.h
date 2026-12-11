@@ -16,9 +16,9 @@
 #define DEF_GAIN_1090 GAIN_MAX
 #define DEF_GAIN_433 GAIN_AUTO
 #define DEF_BIAS_TEE 0
-#define DEF_SETTLE_BUFFERS 4
+#define DEF_SETTLE_BUFFERS 2
 #define DEF_CLOCK_SLIP_MS 250
-#define DEF_T_SWITCH_S 0.060 /* initial estimate of call + settle */
+#define DEF_T_SWITCH_S 0.100 /* initial estimate of call + settle (M1: 60-90 ms call) */
 #define T_SWITCH_EMA_ALPHA 0.2
 #define RETUNE_RETRIES 1
 
@@ -65,7 +65,7 @@
 #define DEF_VERIFY_EVERY_S 21600.0
 #define DEF_VERIFY_AFTER_LOCK_S 300.0
 #define DEF_STATE_MAX_AGE_S 86400.0
-#define DEF_BURST_MS 400
+#define DEF_BURST_MS 150
 #define ACQ_KEEP 16
 #define ACQ_REFIT_ROUNDS 2
 #define DUP_WINDOW_MAX_S 2.0

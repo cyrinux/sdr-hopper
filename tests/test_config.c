@@ -21,11 +21,11 @@ TEST(defaults_are_valid)
     CHECK_EQ(c.radio.freq_433, 433920000u);
     CHECK_EQ(c.radio.gain_1090, GAIN_MAX);
     CHECK_EQ(c.radio.gain_433, GAIN_AUTO);
-    CHECK_EQ(c.radio.settle_buffers, 4);
+    CHECK_EQ(c.radio.settle_buffers, 2);
     CHECK_EQ(c.n_track, 1);
     CHECK(strcmp(c.track[0].model, "Emax-W6") == 0);
     CHECK_EQ(c.track[0].id, 1428);
-    CHECK_EQ(c.track[0].burst_ms, 400);
+    CHECK_EQ(c.track[0].burst_ms, 150);
     CHECK(c.track[0].required);
     CHECK(!c.track[0].has_channel);
     CHECK_EQ(c.rtl433.n_protocols, 1);
@@ -96,7 +96,7 @@ TEST(full_document_valid)
     CHECK_EQ(c.track[0].channel, 2);
     CHECK(!c.track[0].required);
     CHECK(!c.track[1].has_channel);
-    CHECK_EQ(c.track[1].burst_ms, 400);
+    CHECK_EQ(c.track[1].burst_ms, 150);
     CHECK(c.track[1].required);
     CHECK_EQ(c.learner.acq_hits, 6);
     CHECK_NEAR(c.learner.margin_min_s, 0.3, 1e-12);
