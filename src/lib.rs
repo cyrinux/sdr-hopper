@@ -4,8 +4,14 @@
 //! bursts. See docs/design.md.
 #![forbid(unsafe_code)]
 
+pub mod acquire;
 pub mod band;
 pub mod config;
 pub mod config_check;
 pub mod defaults;
+pub mod learner;
+pub mod scheduler;
+pub mod state;
 pub mod time;
+#[cfg(test)]
+mod world_sim;
