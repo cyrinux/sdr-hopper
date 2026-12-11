@@ -39,4 +39,14 @@ check '.mqtt.host == "core-mosquitto" and .mqtt.username == "u\\1" and .mqtt.pas
 check '.readsb.lat == 1.5 and .readsb.lon == -2.25'
 check '.http.bind == "0.0.0.0" and .state_file == "/data/state.json"'
 [ ! -e "$W/tmp/svc.json" ] && [ ! -e "$W/tmp/auth" ] || { echo "FAIL credentials left on disk"; fail=1; }
+# A failure after the token file is written (bad service JSON makes jq fail
+# under set -e) must still remove the token and the credentials.
+printf 'not json' > "$W/svc.json"
+if PATH="$W/bin:$PATH" SUPERVISOR_TOKEN=t SDRH_OPTIONS="$W/options.json" SDRH_CONFIG="$W/cfg2.json" \
+    SDRH_TMP="$W/tmp" SDRH_DRY_RUN=1 "$SH" "$HERE/ha-addon/sdr_hopper/run.sh" 2> /dev/null; then
+    echo "FAIL bad service JSON accepted"; fail=1
+fi
+[ ! -e "$W/tmp/svc.json" ] && [ ! -e "$W/tmp/auth" ] \
+    && echo "ok   token and credentials removed after a failure" \
+    || { echo "FAIL credentials left on disk after a failure"; fail=1; }
 exit $fail
