@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1000 400" width="1000" height="400">
+  <title>sdr-hopper</title>
+  <defs>
+    <linearGradient id="hop" x1="0" x2="1" y1="0" y2="0">
+      <stop offset="0" stop-color="#f59e0b"/>
+      <stop offset="1" stop-color="#38bdf8"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(0 8) scale(0.75)">
+    <rect x="16" y="16" width="480" height="480" rx="104" fill="#0f172a"/>
+    <path d="M138 214 Q256 40 374 214" fill="none" stroke="url(#hop)" stroke-width="22"
+          stroke-linecap="round" stroke-dasharray="2 40" stroke-dashoffset="-21"/>
+    <path transform="translate(122 262) rotate(40) scale(1.25)" fill="#f59e0b"
+          d="M0 -46 C5 -46 7 -40 7 -32 L7 -12 L46 10 L46 21 L7 9 L6 30 L18 40 L18 48 L0 43 L-18 48 L-18 40 L-6 30 L-7 9 L-46 21 L-46 10 L-7 -12 L-7 -32 C-7 -40 -5 -46 0 -46 Z"/>
+    <path transform="translate(394 262)" fill="#38bdf8"
+          d="M0 -62 C22 -30 42 -6 42 18 A42 42 0 0 1 -42 18 C-42 -6 -22 -30 0 -62 Z"/>
+    <g fill="none" stroke="#e2e8f0" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M256 300 L214 444 M256 300 L298 444 M228 396 L284 396"/>
+      <path d="M220 266 A50 50 0 0 1 292 266" stroke-width="14" opacity="0.8"/>
+      <path d="M196 240 A84 84 0 0 1 316 240" stroke-width="14" opacity="0.45"/>
+    </g>
+    <circle cx="256" cy="300" r="18" fill="#e2e8f0"/>
+  </g>
+  <g font-family="Inter, 'DejaVu Sans', Helvetica, Arial, sans-serif" font-weight="800">
+    <text x="420" y="200" font-size="128" fill="#f59e0b">sdr</text>
+    <text x="420" y="330" font-size="128" fill="#38bdf8">hopper</text>
+  </g>
+</svg>
