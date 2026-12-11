@@ -1,6 +1,8 @@
 name: ci
 on:
   push:
+    # badges only holds the coverage badge JSON written by the coverage job.
+    branches-ignore: [badges]
   pull_request:
 
 permissions:
@@ -43,6 +45,8 @@ jobs:
 
   coverage:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write # only used to publish the badge JSON to the badges branch
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
@@ -54,6 +58,33 @@ jobs:
           tool: cargo-llvm-cov
       - name: Coverage gate (core modules >= 80 %)
         run: tools/coverage.sh 80
+      - name: Upload coverage reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-report
+          path: |
+            target/cov-html/
+            target/lcov.info
+          if-no-files-found: ignore
+      - name: Publish coverage badge
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          read -r pct color <<EOF
+          $(python3 -c "import json; p = json.load(open('target/cov.json'))['data'][0]['totals']['lines']['percent']; print(f'{p:.1f}', 'brightgreen' if p >= 90 else 'green' if p >= 80 else 'yellow' if p >= 70 else 'red')")
+          EOF
+          dir=$(mktemp -d)
+          printf '{"schemaVersion":1,"label":"coverage","message":"%s%%","color":"%s"}\n' "$pct" "$color" > "$dir/coverage.json"
+          cd "$dir"
+          git init -q -b badges
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add coverage.json
+          git commit -q -m "chore: coverage ${pct}%"
+          # Single-commit branch, rewritten on each main push so it never grows.
+          git push -q -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" badges
 
   e2e-sim:
     runs-on: ubuntu-24.04
