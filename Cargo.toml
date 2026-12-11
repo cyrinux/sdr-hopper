@@ -1,0 +1,45 @@
+[workspace]
+members = [".", "crates/rtlsdr-ffi"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/cyrinux/sdr-hopper"
+rust-version = "1.80"
+
+[package]
+name = "sdr-hopper"
+description = "One RTL-SDR for ADS-B and a periodic 433 MHz sensor, retuning only around predicted bursts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["rtlsdr"]
+# Real dongle support through the stock librtlsdr (needs librtlsdr at link time).
+rtlsdr = ["dep:rtlsdr-ffi"]
+
+[dependencies]
+rtlsdr-ffi = { path = "crates/rtlsdr-ffi", optional = true }
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+rtrb = "0.4"
+nix = { version = "0.32", features = ["signal", "fs", "process"] }
+signal-hook = "0.4"
+rumqttc = { version = "0.25", default-features = false }
+tiny_http = "0.12"
+clap = { version = "4", features = ["derive"] }
+
+[dev-dependencies]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
