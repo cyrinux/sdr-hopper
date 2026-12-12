@@ -41,6 +41,18 @@
       ],
       "depNameTemplate": "rtlsdrblog/rtl-sdr-blog",
       "datasourceTemplate": "github-tags"
+    },
+    {
+      "customType": "regex",
+      "description": "tar1090 (web map) has no release tags: pinned by commit, updated from master",
+      "managerFilePatterns": ["/^docker/Dockerfile$/"],
+      "matchStrings": [
+        "ARG TAR1090_REF=(?<currentDigest>[0-9a-f]{40})"
+      ],
+      "depNameTemplate": "wiedehopf/tar1090",
+      "packageNameTemplate": "https://github.com/wiedehopf/tar1090",
+      "currentValueTemplate": "master",
+      "datasourceTemplate": "git-refs"
     }
   ],
   "packageRules": [
@@ -59,6 +71,11 @@
       "description": "Radio decoders change on-air behaviour: one PR each, labelled for a live test",
       "matchDepNames": ["wiedehopf/readsb", "merbanan/rtl_433", "rtlsdrblog/rtl-sdr-blog"],
       "addLabels": ["needs-live-test"]
+    },
+    {
+      "description": "tar1090 master moves often: at most one update PR a month",
+      "matchDepNames": ["wiedehopf/tar1090"],
+      "schedule": ["before 6am on the first day of the month"]
     }
   ]
 }

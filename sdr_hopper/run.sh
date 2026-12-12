@@ -48,7 +48,8 @@ jq --slurpfile s "$TMP/svc.json" --slurpfile l "$TMP/loc.json" '
       then .readsb += {lat: $h.latitude, lon: $h.longitude} else . end
     | . + {state_file: "/data/state.json"}
     | .readsb.json_dir = "/run/readsb"
-    | .http = ((.http // {}) + {bind: "0.0.0.0", port: 8080})' "$OPT" > "$CFG.new"
+    | .http = ((.http // {}) + {bind: "0.0.0.0", port: 8080,
+          web_dir: "/usr/share/tar1090/html"})' "$OPT" > "$CFG.new"
 mv "$CFG.new" "$CFG"
 rm -f "$TMP/svc.json" "$TMP/loc.json" "$TMP/auth"
 [ -n "${SDRH_DRY_RUN:-}" ] && exit 0

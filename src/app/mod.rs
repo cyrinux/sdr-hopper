@@ -218,6 +218,7 @@ fn start_http(cfg: &Config, published: &Arc<Published>) -> Option<HttpServer> {
         bind,
         cfg.http.port,
         &cfg.readsb.json_dir,
+        &cfg.http.web_dir,
         &cfg.http.cors_origin,
         published.clone(),
     )

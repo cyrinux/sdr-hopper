@@ -33,5 +33,6 @@ pub mod state;
 pub mod status;
 pub mod time;
 pub mod tuner;
+pub mod web;
 #[cfg(test)]
 mod world_sim;
