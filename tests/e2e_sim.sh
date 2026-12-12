@@ -10,6 +10,11 @@ BIN=${SDRH_BIN:-sdr-hopper}
 W=$(mktemp -d)
 MQ_PORT=${MQ_PORT:-18831}
 HTTP_PORT=${HTTP_PORT:-18081}
+# The bundled map (tar1090) in the container images; checked through an
+# emulated Home Assistant ingress when present.
+WEB_DIR=${WEB_DIR:-/usr/share/tar1090/html}
+[ -f "$WEB_DIR/index.html" ] || WEB_DIR=""
+INGRESS_CHECK=${INGRESS_CHECK:-$(dirname "$0")/ingress_check.py}
 cleanup() {
     [ -n "${DPID:-}" ] && kill "$DPID" 2>/dev/null || true
     [ -n "${SPID:-}" ] && kill "$SPID" 2>/dev/null || true
@@ -26,7 +31,7 @@ cat > "$W/cfg.json" <<JSON
  "rtl433":{"mqtt_base":"rtl_433/e2e"},
  "track":[{"model":"Emax-W6","id":1428,"burst_ms":110}],
  "learner":{"period_min_s":4},
- "http":{"port":$HTTP_PORT},"state_file":"$W/state.json"}
+ "http":{"port":$HTTP_PORT,"web_dir":"$WEB_DIR"},"state_file":"$W/state.json"}
 JSON
 
 mosquitto -c "$W/mosq.conf" > "$W/mosq.log" 2>&1 &
@@ -66,6 +71,10 @@ with open(sys.argv[1], "rb") as f:
 open(sys.argv[2], "wb").write(data)
 open(sys.argv[3], "w").write(f"{mtime}\n")
 PY
+if [ -n "$WEB_DIR" ]; then
+    python3 "$INGRESS_CHECK" "$HTTP_PORT" > "$W/ingress.log" 2>&1 && echo 0 > "$W/ingress_rc" || echo 1 > "$W/ingress_rc"
+    cat "$W/ingress.log"
+fi
 kill "$DPID"
 wait "$DPID" || true
 DPID=""
@@ -129,5 +138,10 @@ ch = end["children"]
 check(ch["readsb"]["restarts"] == 0 and ch["rtl_433"]["restarts"] == 0, "no child restarts")
 disc = sum(1 for l in open(f"{w}/sub.log") if l.startswith("homeassistant/"))
 check(disc >= 10, f"{disc} discovery documents published")
+try:
+    rc = int(open(f"{w}/ingress_rc").read())
+    check(rc == 0, "map through the emulated ingress (see above)")
+except FileNotFoundError:
+    print("skip map through ingress: no web dir (set WEB_DIR)")
 sys.exit(1 if fails else 0)
 PY

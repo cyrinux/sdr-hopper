@@ -214,6 +214,7 @@ fn http(c: &Config) -> R {
         ));
     }
     text("http.cors_origin", &c.http.cors_origin, false)?;
+    text("http.web_dir", &c.http.web_dir, false)?;
     text("state_file", &c.state_file, false)
 }
 

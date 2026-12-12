@@ -5,6 +5,14 @@ the project uses semantic versioning.
 
 ## [Unreleased]
 
+- Web map: the images bundle tar1090 (pinned commit, updated by Renovate),
+  served by the daemon from `http.web_dir` next to readsb's data files. The
+  add-on enables it and exposes it through Home Assistant ingress as the
+  "Avions" panel. Default base layer CARTO dark, ESRI as alternatives;
+  OpenStreetMap is never the default (its tile servers block these pages).
+  The aircraft database (tar1090-db) is not bundled: it carries no licence.
+- `/data/` also serves `aircraft.binCraft.zst`, `outline.json` and
+  `history_<n>.json` for the map.
 - Sensor ids: a `track` entry is keyed by model and channel. It follows the
   configured id, or the first id heard without one, and adopts a new id on
   the same model/channel once the followed one has been silent for 4

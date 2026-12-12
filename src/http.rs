@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Status HTTP/1.0 server: GET /status, /healthz and /data/{aircraft,
-//! receiver,stats}.json. It runs on its own threads and only reads a
+//! Status HTTP/1.0 server: GET /status, /healthz, readsb's /data/* files
+//! and, when a web root is configured, the bundled map (see [`crate::web`]).
+//! It runs on its own threads and only reads a
 //! snapshot that the control loop publishes, so slow clients cannot delay
 //! the scheduler. Every connection has read and write timeouts, at most
 //! `HTTP_MAX_CLIENTS` are served at once, and /healthz is answered even when
@@ -27,7 +28,21 @@ const OVERFLOW_WAIT: Duration = Duration::from_millis(1000);
 const OVERFLOW_MAX: usize = 64;
 const OVERFLOW_POLL: Duration = Duration::from_millis(5);
 
-const DATA_FILES: &[&str] = &["aircraft.json", "receiver.json", "stats.json"];
+const DATA_FILES: &[&str] = &[
+    "aircraft.json",
+    "aircraft.binCraft.zst",
+    "receiver.json",
+    "stats.json",
+    "outline.json",
+];
+
+/// readsb's files that may be served: the fixed list, plus `history_<n>.json`.
+fn data_file_ok(f: &str) -> bool {
+    DATA_FILES.contains(&f)
+        || f.strip_prefix("history_")
+            .and_then(|r| r.strip_suffix(".json"))
+            .is_some_and(|n| (1..=3).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
+}
 const MAX_FILE_BYTES: u64 = 16 << 20;
 
 /// What the control loop publishes for the server.
@@ -67,13 +82,26 @@ pub struct Reply {
     pub code: u16,
     pub content_type: &'static str,
     pub body: Vec<u8>,
+    pub encoding: Option<&'static str>,
+    pub cache: &'static str,
+}
+
+impl Reply {
+    fn ok(content_type: &'static str, body: Vec<u8>) -> Reply {
+        Reply {
+            code: 200,
+            content_type,
+            body,
+            encoding: None,
+            cache: "no-store",
+        }
+    }
 }
 
 fn text(code: u16, s: &str) -> Reply {
     Reply {
         code,
-        content_type: "text/plain",
-        body: s.as_bytes().to_vec(),
+        ..Reply::ok("text/plain", s.as_bytes().to_vec())
     }
 }
 
@@ -81,39 +109,52 @@ fn read_data(dir: &Path, name: &str) -> Reply {
     let p: PathBuf = dir.join(name);
     match std::fs::metadata(&p) {
         Ok(m) if m.len() <= MAX_FILE_BYTES => match std::fs::read(&p) {
-            Ok(body) => Reply {
-                code: 200,
-                content_type: "application/json",
-                body,
-            },
+            Ok(body) => Reply::ok(crate::web::content_type(name), body),
             Err(_) => text(404, "not found\n"),
         },
         _ => text(404, "not found\n"),
     }
 }
 
-/// Pure routing, for tests.
-pub fn route(method: &str, url: &str, json_dir: &Path, p: &Published) -> Reply {
+/// A file of the web root.
+fn read_web(root: &Path, path: &str) -> Reply {
+    let Some(f) = crate::web::resolve(root, path) else {
+        return text(404, "not found\n");
+    };
+    match std::fs::read(&f.path) {
+        Ok(body) => Reply {
+            encoding: f.encoding,
+            cache: f.cache,
+            ..Reply::ok(f.content_type, body)
+        },
+        Err(_) => text(404, "not found\n"),
+    }
+}
+
+/// Pure routing, for tests. `web`: the web root, if any.
+pub fn route(method: &str, url: &str, json_dir: &Path, web: Option<&Path>, p: &Published) -> Reply {
     if method != "GET" && method != "HEAD" {
         return text(405, "method not allowed\n");
     }
     let path = url.split('?').next().unwrap_or("");
     match path {
-        "/status" => Reply {
-            code: 200,
-            content_type: "application/json",
-            body: p
-                .status_json
+        "/status" => Reply::ok(
+            "application/json",
+            p.status_json
                 .read()
                 .unwrap_or_else(|e| e.into_inner())
                 .clone()
                 .into_bytes(),
-        },
+        ),
         "/healthz" if p.is_healthy() => text(200, "ok\n"),
         "/healthz" => text(503, "unhealthy\n"),
         _ => match path.strip_prefix("/data/") {
-            Some(f) if DATA_FILES.contains(&f) => read_data(json_dir, f),
-            _ => text(404, "not found\n"),
+            Some(f) if data_file_ok(f) => read_data(json_dir, f),
+            Some(_) => text(404, "not found\n"),
+            None => match web {
+                Some(w) => read_web(w, path),
+                None => text(404, "not found\n"),
+            },
         },
     }
 }
@@ -126,6 +167,7 @@ pub struct HttpServer {
 
 struct Ctx {
     dir: PathBuf,
+    web: Option<PathBuf>,
     published: Arc<Published>,
     cors: String,
     active: AtomicUsize,
@@ -138,6 +180,7 @@ impl HttpServer {
         bind: IpAddr,
         port: u16,
         json_dir: &str,
+        web_dir: &str,
         cors_origin: &str,
         published: Arc<Published>,
     ) -> anyhow::Result<HttpServer> {
@@ -148,6 +191,7 @@ impl HttpServer {
         let (tx, rx) = mpsc::sync_channel(OVERFLOW_MAX);
         let ctx = Arc::new(Ctx {
             dir: json_dir.into(),
+            web: (!web_dir.is_empty()).then(|| PathBuf::from(web_dir)),
             published,
             cors: cors_origin.to_string(),
             active: AtomicUsize::new(0),
@@ -303,7 +347,7 @@ fn overflow_step(p: &mut Pending, ctx: &Ctx) -> bool {
         let mut it = line.split_whitespace();
         let (method, url) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
         let r = if url.split('?').next() == Some("/healthz") {
-            route(method, url, &ctx.dir, &ctx.published)
+            route(method, url, &ctx.dir, None, &ctx.published)
         } else {
             text(503, "busy\n")
         };
@@ -346,7 +390,7 @@ fn serve(mut s: TcpStream, ctx: &Ctx, io: Duration) {
     };
     let mut it = line.split_whitespace();
     let (method, url) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
-    let r = route(method, url, &ctx.dir, &ctx.published);
+    let r = route(method, url, &ctx.dir, ctx.web.as_deref(), &ctx.published);
     let _ = s.write_all(head(&r, &ctx.cors).as_bytes());
     if method != "HEAD" {
         let _ = s.write_all(&r.body);
@@ -367,12 +411,16 @@ fn head(r: &Reply, cors: &str) -> String {
     } else {
         format!("Access-Control-Allow-Origin: {cors}\r\n")
     };
+    let enc = r
+        .encoding
+        .map_or_else(String::new, |e| format!("Content-Encoding: {e}\r\n"));
     format!(
         "HTTP/1.0 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
-         Cache-Control: no-store\r\n{cors}Connection: close\r\n\r\n",
+         Cache-Control: {}\r\n{enc}{cors}Connection: close\r\n\r\n",
         r.code,
         r.content_type,
-        r.body.len()
+        r.body.len(),
+        r.cache
     )
 }
 
@@ -386,29 +434,105 @@ mod tests {
         *p.status_json.write().unwrap() = "{\"mode\":\"x\"}".into();
         let dir = std::env::temp_dir().join(format!("sdrh-http-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let r = route("GET", "/status?x=1", &dir, &p);
+        let r = route("GET", "/status?x=1", &dir, None, &p);
         assert_eq!(
             (r.code, r.body.as_slice()),
             (200, b"{\"mode\":\"x\"}".as_slice())
         );
-        assert_eq!(route("GET", "/healthz", &dir, &p).code, 503);
+        assert_eq!(route("GET", "/healthz", &dir, None, &p).code, 503);
         p.healthy.store(true, Ordering::Release);
-        assert_eq!(route("GET", "/healthz", &dir, &p).code, 503); // never published
+        assert_eq!(route("GET", "/healthz", &dir, None, &p).code, 503); // never published
         p.touch();
-        assert_eq!(route("GET", "/healthz", &dir, &p).code, 200);
+        assert_eq!(route("GET", "/healthz", &dir, None, &p).code, 200);
         // A control loop that stopped publishing 6 s ago is unhealthy.
         p.updated_ms.store(now_ms() - 6000, Ordering::Release);
-        assert_eq!(route("GET", "/healthz", &dir, &p).code, 503);
-        assert_eq!(route("POST", "/status", &dir, &p).code, 405);
-        assert_eq!(route("GET", "/data/../../etc/passwd", &dir, &p).code, 404);
-        assert_eq!(route("GET", "/data/aircraft.json", &dir, &p).code, 404);
+        assert_eq!(route("GET", "/healthz", &dir, None, &p).code, 503);
+        assert_eq!(route("POST", "/status", &dir, None, &p).code, 405);
+        assert_eq!(
+            route("GET", "/data/../../etc/passwd", &dir, None, &p).code,
+            404
+        );
+        assert_eq!(
+            route("GET", "/data/aircraft.json", &dir, None, &p).code,
+            404
+        );
         std::fs::write(dir.join("aircraft.json"), "{\"now\":1}").unwrap();
-        let r = route("GET", "/data/aircraft.json", &dir, &p);
+        let r = route("GET", "/data/aircraft.json", &dir, None, &p);
         assert_eq!(
             (r.code, r.body.as_slice()),
             (200, b"{\"now\":1}".as_slice())
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn readsb_files_for_the_map_are_whitelisted() {
+        for f in [
+            "aircraft.json",
+            "aircraft.binCraft.zst",
+            "receiver.json",
+            "outline.json",
+            "history_0.json",
+            "history_119.json",
+        ] {
+            assert!(data_file_ok(f), "{f}");
+        }
+        for f in [
+            "history_.json",
+            "history_1234.json",
+            "history_1a.json",
+            "stats.prom",
+            "getState",
+            "../aircraft.json",
+        ] {
+            assert!(!data_file_ok(f), "{f}");
+        }
+    }
+
+    #[test]
+    fn web_root_is_served_under_slash_only_when_configured() {
+        let p = Published::default();
+        let base = std::env::temp_dir().join(format!("sdrh-httpweb-{}", std::process::id()));
+        let (json, web) = (base.join("json"), base.join("web"));
+        std::fs::create_dir_all(&json).unwrap();
+        std::fs::create_dir_all(web.join("db-1")).unwrap();
+        std::fs::write(web.join("index.html"), "<html>map").unwrap();
+        std::fs::write(web.join("db-1/A.js"), [0x1f, 0x8b, 0]).unwrap();
+        std::fs::write(json.join("aircraft.binCraft.zst"), [0x28, 0xb5]).unwrap();
+        assert_eq!(route("GET", "/", &json, None, &p).code, 404);
+        let r = route("GET", "/?x=1", &json, Some(&web), &p);
+        assert_eq!((r.code, r.body.as_slice()), (200, b"<html>map".as_slice()));
+        assert_eq!(r.cache, "no-cache");
+        let h = head(&route("GET", "/db-1/A.js", &json, Some(&web), &p), "");
+        assert!(h.contains("Content-Encoding: gzip\r\n"), "{h}");
+        assert!(
+            h.contains("Cache-Control: public, max-age=1209600\r\n"),
+            "{h}"
+        );
+        let r = route("GET", "/data/aircraft.binCraft.zst", &json, Some(&web), &p);
+        assert_eq!((r.code, r.content_type), (200, "application/octet-stream"));
+        let h = head(&r, "");
+        assert!(!h.contains("Content-Encoding"), "{h}");
+        assert!(h.contains("Cache-Control: no-store\r\n"), "{h}");
+        // /data/ never falls through to the web root.
+        std::fs::create_dir_all(web.join("data")).unwrap();
+        std::fs::write(web.join("data/x.json"), "{}").unwrap();
+        assert_eq!(
+            route("GET", "/data/x.json", &json, Some(&web), &p).code,
+            404
+        );
+        assert_eq!(
+            route(
+                "GET",
+                "/../json/aircraft.binCraft.zst",
+                &json,
+                Some(&web),
+                &p
+            )
+            .code,
+            404
+        );
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     fn get(addr: SocketAddr, path: &str) -> String {
@@ -427,7 +551,7 @@ mod tests {
         p.healthy.store(true, Ordering::Release);
         p.touch();
         let srv =
-            HttpServer::start("127.0.0.1".parse().unwrap(), 0, "/nonexistent", "", p).unwrap();
+            HttpServer::start("127.0.0.1".parse().unwrap(), 0, "/nonexistent", "", "", p).unwrap();
         // More idle clients than the limit: they hold every worker slot.
         let idle: Vec<_> = (0..HTTP_MAX_CLIENTS + 4)
             .map(|_| TcpStream::connect(srv.addr).unwrap())
@@ -459,6 +583,7 @@ mod tests {
             "127.0.0.1".parse().unwrap(),
             0,
             "/nonexistent",
+            "",
             "https://example.org",
             p,
         )
@@ -481,6 +606,7 @@ mod tests {
             "127.0.0.1".parse().unwrap(),
             0,
             "/nonexistent",
+            "",
             "",
             p.clone(),
         )

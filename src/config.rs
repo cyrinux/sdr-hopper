@@ -326,6 +326,9 @@ pub struct HttpCfg {
     pub bind: String,
     /// Value of Access-Control-Allow-Origin; empty sends no CORS header.
     pub cors_origin: String,
+    /// Directory of static files served under `/` (the bundled tar1090
+    /// map in the container images). Empty disables it.
+    pub web_dir: String,
 }
 
 impl Default for HttpCfg {
@@ -334,6 +337,7 @@ impl Default for HttpCfg {
             port: d::HTTP_PORT,
             bind: d::HTTP_BIND.into(),
             cors_origin: String::new(),
+            web_dir: String::new(),
         }
     }
 }

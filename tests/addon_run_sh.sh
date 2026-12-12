@@ -38,6 +38,7 @@ check '.track[0].model == "M\\\"x\n"'
 check '.mqtt.host == "core-mosquitto" and .mqtt.username == "u\\1" and .mqtt.password == "p\"\\n%s"'
 check '.readsb.lat == 1.5 and .readsb.lon == -2.25'
 check '.http.bind == "0.0.0.0" and .state_file == "/data/state.json"'
+check '.http.port == 8080 and .http.web_dir == "/usr/share/tar1090/html"'
 [ ! -e "$W/tmp/svc.json" ] && [ ! -e "$W/tmp/auth" ] || { echo "FAIL credentials left on disk"; fail=1; }
 # A failure after the token file is written (bad service JSON makes jq fail
 # under set -e) must still remove the token and the credentials.

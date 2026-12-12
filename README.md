@@ -137,7 +137,7 @@ is optional; the defaults are in `src/defaults.rs`.
                "latency_ms": 100, "max_433_duty": 0.10, "min_1090_duty": 0.90,
                "search_max_s": 600, "search_retry_s": 900,
                "verify_every_s": 21600, "state_max_age_s": 86400 },
-  "http":    { "port": 8080, "bind": "127.0.0.1", "cors_origin": "" },
+  "http":    { "port": 8080, "bind": "127.0.0.1", "cors_origin": "", "web_dir": "" },
   "state_file": "/data/state.json",
   "log_level": "info"
 }
@@ -187,8 +187,13 @@ batteries are changed. A `track` entry is therefore keyed by `model` (and
   processes.
 - `GET /healthz` returns 200 while samples are flowing and both decoders are
   running, otherwise 503.
-- `GET /data/aircraft.json`, `receiver.json` and `stats.json` serve the readsb
-  files.
+- `GET /data/aircraft.json`, `aircraft.binCraft.zst`, `receiver.json`,
+  `stats.json`, `outline.json` and `history_<n>.json` serve the readsb files.
+- `GET /` and below serve the static files of `http.web_dir` when it is set:
+  the images bundle the tar1090 map in `/usr/share/tar1090/html` (default
+  layer CARTO dark; OpenStreetMap tiles are blocked for such pages). The map
+  only uses relative URLs, so it also works behind a path prefix such as Home
+  Assistant ingress, which the add-on enables (panel "Avions").
 - MQTT: the retained status on `<status_topic>/status`, `online`/`offline` on
   `<status_topic>/availability`, and Home Assistant discovery for a "SDR
   Hopper" device with a mode select (`<status_topic>/cmd/mode`).

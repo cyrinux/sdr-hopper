@@ -11,6 +11,10 @@ init: false
 usb: true
 udev: true
 homeassistant_api: true
+ingress: true
+ingress_port: 8080
+panel_icon: mdi:airplane
+panel_title: Avions
 services:
   - mqtt:want
 ports:
