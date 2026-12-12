@@ -46,6 +46,54 @@ fn start(cfg: &Path, radio: &str, log: &Path) -> Child {
         .unwrap()
 }
 
+/// The daemon's own shutdown deadline (3.5 s) plus its exit watchdog margin.
+const SHUTDOWN_BUDGET_S: f64 = 4.0;
+
+/// Seconds since midnight UTC of a log line starting with an RFC 3339
+/// timestamp (`2026-12-11T23:06:51.692784Z  INFO ...`).
+fn log_time(line: &str) -> Option<f64> {
+    let t = line.get(11..line.find('Z')?)?;
+    let mut it = t.split(':');
+    let (h, m, s) = (it.next()?, it.next()?, it.next()?);
+    Some(h.parse::<f64>().ok()? * 3600.0 + m.parse::<f64>().ok()? * 60.0 + s.parse::<f64>().ok()?)
+}
+
+/// How long the daemon itself took, from "signal: stopping" to its last log
+/// line, as stamped by the daemon.
+fn logged_shutdown_s(log: &str) -> Option<f64> {
+    let start = log
+        .lines()
+        .find(|l| l.contains("signal: stopping"))
+        .and_then(log_time)?;
+    let end = log.lines().rev().find_map(log_time)?;
+    let d = end - start;
+    Some(if d < 0.0 { d + 86400.0 } else { d })
+}
+
+/// Bounds a SIGTERM shutdown two ways:
+/// - the daemon's own timestamps must fit the budget (the property under
+///   test, independent of machine load);
+/// - the wall-clock time seen here must too, times `SDRH_TEST_TIME_SLACK`
+///   (default 1). Instrumented builds set it: llvm-cov writes its profile at
+///   exit, after the daemon's last log line, which takes seconds on a slow
+///   CI runner.
+fn assert_bounded_shutdown(took: Duration, log: &str) {
+    let logged = logged_shutdown_s(log).unwrap_or_else(|| panic!("no shutdown in log\n{log}"));
+    assert!(
+        logged < SHUTDOWN_BUDGET_S,
+        "daemon logged a {logged:.3} s shutdown\n{log}"
+    );
+    let slack: f64 = std::env::var("SDRH_TEST_TIME_SLACK")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|v: &f64| *v >= 1.0)
+        .unwrap_or(1.0);
+    assert!(
+        took.as_secs_f64() < SHUTDOWN_BUDGET_S * slack,
+        "shutdown took {took:?} (slack {slack})\n{log}"
+    );
+}
+
 fn wait_exit(c: &mut Child, limit: Duration) -> Option<i32> {
     let t0 = Instant::now();
     while t0.elapsed() < limit {
@@ -72,14 +120,11 @@ fn sigterm_stops_everything_within_4_s_even_with_stubborn_children() {
     std::thread::sleep(Duration::from_millis(1500));
     let t0 = Instant::now();
     kill(Pid::from_raw(c.id() as i32), Signal::SIGTERM).unwrap();
-    let code = wait_exit(&mut c, Duration::from_secs(10));
+    let code = wait_exit(&mut c, Duration::from_secs(20));
     let took = t0.elapsed();
     let log = std::fs::read_to_string(d.join("log")).unwrap();
     assert_eq!(code, Some(0), "{log}");
-    assert!(
-        took < Duration::from_secs(4),
-        "shutdown took {took:?}\n{log}"
-    );
+    assert_bounded_shutdown(took, &log);
     assert!(log.contains("readsb: started pid"), "{log}");
     assert!(d.join("state.json").exists(), "state saved on exit");
 }
@@ -141,10 +186,7 @@ fn sigterm_is_quick_with_the_mqtt_broker_unreachable() {
     let took = t0.elapsed();
     let log = std::fs::read_to_string(d.join("log")).unwrap();
     assert_eq!(code, Some(0), "{log}");
-    assert!(
-        took < Duration::from_secs(4),
-        "shutdown took {took:?}\n{log}"
-    );
+    assert_bounded_shutdown(took, &log);
 }
 
 fn mode_config(dir: &Path, mode: &str, readsb: &str, rtl433: &str) -> PathBuf {
@@ -238,7 +280,7 @@ time.sleep(1000)
     drop(intruder);
     let s = std::fs::read_to_string(&log).unwrap();
     assert_eq!(code, Some(0), "{s}");
-    assert!(took < Duration::from_secs(4), "shutdown took {took:?}\n{s}");
+    assert_bounded_shutdown(took, &s);
 }
 
 /// Review H2: a radio whose stop() hangs (wedged USB device) must not hold
@@ -254,10 +296,7 @@ fn sigterm_is_bounded_with_a_wedged_radio() {
     let (code, took) = sigterm_and_time(&mut c);
     let log = std::fs::read_to_string(d.join("log")).unwrap();
     assert_eq!(code, Some(0), "{log}");
-    assert!(
-        took < Duration::from_secs(4),
-        "shutdown took {took:?}\n{log}"
-    );
+    assert_bounded_shutdown(took, &log);
     assert!(
         d.join("state.json").exists(),
         "state saved before the radio stop"
@@ -299,4 +338,13 @@ while s.recv(65536):
     assert!(s.contains("no rtl_tcp connection"), "{s}");
     assert!(s.contains("rtl_tcp client connected"), "{s}");
     assert_eq!(code, Some(0), "{s}");
+}
+
+#[test]
+fn logged_shutdown_reads_the_daemon_timestamps() {
+    let log = "2026-12-11T23:59:59.500000Z  INFO signal: stopping\n\
+               2026-12-12T00:00:01.250000Z  INFO stopped in 1.75 s\n";
+    let d = logged_shutdown_s(log).unwrap();
+    assert!((d - 1.75).abs() < 1e-6, "{d}");
+    assert_eq!(logged_shutdown_s("no timestamps\n"), None);
 }

@@ -61,8 +61,16 @@ while [ $i -lt "$DUR" ]; do
 done
 curl -sf "http://127.0.0.1:$HTTP_PORT/status" > "$W/end_status.json"
 date +%s.%N > "$W/end_wall"
-cp "$W/json/aircraft.json" "$W/aircraft.json"
-python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_mtime)' "$W/json/aircraft.json" > "$W/aircraft_mtime"
+# readsb replaces aircraft.json (rename) every second: read the content and
+# the mtime through one open file so both belong to the same write.
+python3 - "$W/json/aircraft.json" "$W/aircraft.json" "$W/aircraft_mtime" <<'PY'
+import os, sys
+with open(sys.argv[1], "rb") as f:
+    data = f.read()
+    mtime = os.fstat(f.fileno()).st_mtime
+open(sys.argv[2], "wb").write(data)
+open(sys.argv[3], "w").write(f"{mtime}\n")
+PY
 if [ -n "$WEB_DIR" ]; then
     python3 "$INGRESS_CHECK" "$HTTP_PORT" > "$W/ingress.log" 2>&1 && echo 0 > "$W/ingress_rc" || echo 1 > "$W/ingress_rc"
     cat "$W/ingress.log"
