@@ -99,11 +99,16 @@ for f in ("data/aircraft.json", "data/receiver.json"):
 m = re.search(r'let databaseFolder = "([^"]+)"', page)
 folder = m.group(1) if m else ""
 c, hh, b = get(urllib.parse.urljoin(base, folder + "/ranges.js"))
-if c == 200:
-    check(hh.get("Content-Encoding") == "gzip" and b[:2] == b"\x1f\x8b",
-          "aircraft database served gzip-encoded")
+if folder == "nodb":
+    # Database not bundled: empty stand-ins, so lookups find nothing
+    # without 404s or console errors.
+    ok = c == 200 and json.loads(b) == {"military": []}
+    c2, _, b2 = get(urllib.parse.urljoin(base, folder + "/3.js"))
+    check(ok and c2 == 200 and json.loads(b2) == {},
+          "no aircraft database: empty stand-in files answer its requests")
 else:
-    print(f"skip aircraft database not bundled ({folder}: HTTP {c})")
+    check(c == 200 and hh.get("Content-Encoding") == "gzip" and b[:2] == b"\x1f\x8b",
+          f"aircraft database {folder} served gzip-encoded")
 
 srv.shutdown()
 sys.exit(1 if fails else 0)

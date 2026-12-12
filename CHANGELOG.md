@@ -11,6 +11,8 @@ the project uses semantic versioning.
   "Avions" panel. Default base layer CARTO dark, ESRI as alternatives;
   OpenStreetMap is never the default (its tile servers block these pages).
   The aircraft database (tar1090-db) is not bundled: it carries no licence.
+  Its requests are answered by empty stand-in files, so the map logs no
+  404s or console errors for it.
 - `/data/` also serves `aircraft.binCraft.zst`, `outline.json` and
   `history_<n>.json` for the map.
 - Sensor ids: a `track` entry is keyed by model and channel. It follows the
