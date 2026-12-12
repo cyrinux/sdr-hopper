@@ -99,6 +99,15 @@ UTC may see more attenuation on both bands than the C acceptance did.
 Absolute numbers from different sessions are therefore not compared; the
 gate is the same-session comparison.
 
+| Time (UTC) | Shutters |
+| --- | --- |
+| 2026-12-11, until about 19:10 | open |
+| 2026-12-11 evening (exact time unknown) to 2026-12-12 07:36:25 | closed |
+| from 2026-12-12 07:36:25 (unix 1797060985) | open |
+
+The store add-on soak (`soak.jsonl`) carries the 07:36:25 change as an event
+line; its samples before it are shutters closed, after it shutters open.
+
 ### C build, shutters open (17:51 to 19:10 UTC)
 
 20 min `rtl433_only` baseline, then 60 min `auto` with the Emax-W6 tracked:
@@ -149,9 +158,41 @@ aircraft. Three further checks:
 - Simulated weak Mode S while hopping (`auto`, noise 8): C decoded 2025 of
   2034 frames sent on 1090 (99.6 %), Rust 2013 of 2016 (99.9 %).
 
-The night difference is traffic, not the Rust router. A daytime
-interleave (4 min windows, 6 rounds, from 08:00 UTC on 2026-12-12) is
-scheduled to confirm it on live hardware; its results will be added here.
+The night difference is traffic, not the Rust router. The daytime
+interleave below confirms it on live hardware.
+
+### ADS-B rate by day (2026-12-12 08:00 to 09:04 UTC, shutters open)
+
+The add-on installed from the repository (0.1.2) ran the C rollback image and
+its own Rust image alternately: 6 rounds of C then Rust, each image measured
+for 4 minutes after a 70 s settle, only the image tag swapped between
+windows. Messages are readsb's `last1min` total per minute (accepted plus
+repaired):
+
+| Round | C, 4 min | Rust, 4 min |
+| --- | --- | --- |
+| 1 | 2069 | 2653 |
+| 2 | 413 | 387 |
+| 3 | 1459 | 1035 |
+| 4 | 199 | 94 |
+| 5 | 1558 | 431 |
+| 6 | 148 | 1774 |
+| **Total (24 min)** | **5846 (244/min)** | **6374 (266/min)** |
+
+| | C | Rust |
+| --- | --- | --- |
+| Aircraft seen in the last 60 s (mean) | 1.9 | 1.8 |
+| Noise floor | -27.7 to -28.1 dBFS | -27.8 to -28.3 dBFS |
+| Mode S preambles | ~2.0 M/min | ~2.0 M/min |
+| Hopper state | locked throughout | locked throughout |
+| 433 misses | 1 (round 2) | 0 |
+| 1090 duty, 5 min | 0.967 to 0.978 | 0.977 to 0.981 |
+
+Single rounds swing by a factor of 10 with the one or two aircraft in range,
+in both directions, so only the totals are compared: Rust received 9 % more
+than C over the same hour. The feeder, which relays the Rust add-on's Beast
+output, held about 45,000 messages on the same morning. The night gap was
+traffic; there is no ADS-B regression in the Rust build.
 
 ## Deviations from the plan
 
