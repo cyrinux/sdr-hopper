@@ -1,5 +1,5 @@
 name: SDR Hopper
-version: "0.1.2"
+version: "0.2.0"
 slug: sdr_hopper
 description: One RTL-SDR for ADS-B and a 433 MHz sensor, retuning only around predicted bursts
 url: https://github.com/cyrinux/sdr-hopper

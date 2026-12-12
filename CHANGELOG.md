@@ -5,6 +5,8 @@ the project uses semantic versioning.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-12
+
 - Web map: the images bundle tar1090 (pinned commit, updated by Renovate),
   served by the daemon from `http.web_dir` next to readsb's data files. The
   add-on enables it and exposes it through Home Assistant ingress as the
